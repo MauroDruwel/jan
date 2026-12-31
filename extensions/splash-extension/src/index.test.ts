@@ -50,7 +50,12 @@ describe('SplashExtension', () => {
   it('registers engine and provides ServiceKeys.Splash on activate', async () => {
     const register = vi.fn(() => ({ dispose: vi.fn() }))
     const provide = vi.fn(() => ({ dispose: vi.fn() }))
+    const secretSettings = {
+      get: vi.fn(async () => undefined),
+      set: vi.fn(async () => undefined),
+    }
     const ctx = {
+      settings: secretSettings,
       internal: { services: { get: services.get, provide }, engines: { register }, loopbackFetch },
       subscriptions: { add: vi.fn() },
       log: { error: vi.fn(), info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
@@ -62,9 +67,30 @@ describe('SplashExtension', () => {
     expect(provide).toHaveBeenCalledWith(ServiceKeys.Splash, expect.any(Object))
   })
 
-  it('updates endpoint settings and propagates them to getEndpoint()', async () => {
-    const engine = new SplashExtension(services, loopbackFetch)
+  it('stores api_key in secret settings and never writes plaintext to localStorage', async () => {
+    const secrets = new Map<string, string>()
+    const secretSettings = {
+      get: vi.fn(async <T extends string>(key: string) => secrets.get(key) as T | undefined),
+      set: vi.fn(async (key: string, value: string) => {
+        secrets.set(key, value)
+      }),
+    }
+
+    // Seed legacy plaintext entry and verify start() migrates & scrubs it.
+    localStorage.setItem(
+      '@janhq/splash-extension',
+      JSON.stringify([
+        { key: 'base_url', controllerProps: { value: 'http://127.0.0.1:8000/v1' } },
+        { key: 'api_key', controllerProps: { value: 'legacy-secret' } },
+      ])
+    )
+
+    const engine = new SplashExtension(services, loopbackFetch, secretSettings)
     await engine.start()
+
+    expect(secrets.get('api_key')).toBe('legacy-secret')
+    expect(localStorage.getItem('@janhq/splash-extension')).not.toContain('legacy-secret')
+    expect(engine.getEndpoint().apiKey).toBe('legacy-secret')
 
     await engine.updateSettings([
       { key: 'base_url', controllerProps: { value: 'http://127.0.0.1:9123' } },
@@ -72,10 +98,16 @@ describe('SplashExtension', () => {
       { key: 'ctx_len', controllerProps: { value: 65536 } },
     ])
 
+    expect(secrets.get('api_key')).toBe('secret-key')
+    expect(localStorage.getItem('@janhq/splash-extension')).not.toContain('secret-key')
     expect(engine.getEndpoint()).toEqual({
       baseUrl: 'http://127.0.0.1:9123/v1',
       apiKey: 'secret-key',
     })
+    const loadedSettings = await engine.getSettings()
+    expect(loadedSettings.find((s) => s.key === 'api_key')?.controllerProps.value).toBe(
+      'secret-key'
+    )
   })
 
   it('lists and merges managed models with live /v1/models', async () => {
@@ -154,6 +186,68 @@ describe('SplashExtension', () => {
 
     expect(await engine.unload('model-d')).toEqual({ success: true })
     expect(await engine.unload('model-d')).toMatchObject({ success: false })
+
+    // Empty /v1/models must fail instead of creating a phantom session.
+    loopbackFetch.mockResolvedValueOnce(jsonResponse({ data: [] }))
+    await expect(engine.load('model-empty')).rejects.toThrow(/returned no models/i)
+
+    // Matches the `local/<modelId>` serve contract and sends served ID on chat.
+    loopbackFetch.mockResolvedValueOnce(
+      jsonResponse({ data: [{ id: 'local/qwen-35b', context_length: 8192 }] })
+    )
+    const localSession = await engine.load('qwen-35b')
+    expect(localSession.model_id).toBe('local/qwen-35b')
+    loopbackFetch.mockResolvedValueOnce(jsonResponse({ id: '1', choices: [] }))
+    await engine.chat({
+      model: 'qwen-35b',
+      stream: false,
+      messages: [{ role: 'user', content: 'hi' }],
+    })
+    const [, chatInit] = loopbackFetch.mock.calls.at(-1)!
+    expect(JSON.parse(String(chatInit?.body)).model).toBe('local/qwen-35b')
+  })
+
+  it('rejects non-https sidecars, filename traversal, and missing fileStat', async () => {
+    const engine = new SplashExtension(services, loopbackFetch)
+    await engine.start()
+
+    await expect(
+      engine.import('bad-mmproj', {
+        modelPath: 'https://huggingface.co/org/repo/resolve/main/model.gguf',
+        mmprojPath: 'http://insecure.example/mmproj.gguf',
+      })
+    ).rejects.toThrow(/https:\/\//i)
+
+    await expect(
+      engine.import('bad-sidecar', {
+        modelPath: 'https://huggingface.co/org/repo/resolve/main/model.gguf',
+        files: [
+          {
+            url: 'https://huggingface.co/org/repo/resolve/main/config.json',
+            filename: '../escape.json',
+          },
+        ],
+      })
+    ).rejects.toThrow(/unsafe sidecar filename/i)
+
+    vi.mocked(fs.existsSync).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    vi.mocked(fs.fileStat).mockResolvedValueOnce(undefined as never)
+    await expect(
+      engine.import('unstatable', { modelPath: '/Users/me/model.gguf' })
+    ).rejects.toThrow(/unable to stat/i)
+  })
+
+  it('handles delete on live-only models honestly without claiming disk removal', async () => {
+    loopbackFetch.mockResolvedValueOnce(
+      jsonResponse({ data: [{ id: 'live-only' }] })
+    )
+    const engine = new SplashExtension(services, loopbackFetch)
+    await engine.start()
+    await engine.load('live-only')
+
+    await expect(engine.delete('live-only')).rejects.toThrow(/served externally/i)
+    expect(await engine.getLoadedModels()).toEqual([])
+    expect(fs.rm).not.toHaveBeenCalled()
   })
 
   it('streams SSE tool-call deltas across CRLF chunks and flushes trailing line', async () => {

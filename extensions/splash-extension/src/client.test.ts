@@ -5,9 +5,14 @@ import {
   createCombinedAbort,
   detectModelFormat,
   extractErrorMessage,
+  findServedModel,
   formatServeCommand,
   formatUnavailableError,
+  hasUrlScheme,
+  isHttpsUrl,
   isManagedSubpath,
+  isSafeFilename,
+  isSafeRelativeFilePath,
   isValidModelId,
   mergeCatalogModels,
   normalizeBaseUrl,
@@ -17,6 +22,7 @@ import {
   parseModelsResponse,
   parseSseLine,
   portFromBaseUrl,
+  safeFileNameFromUrl,
 } from './client'
 
 describe('splash client helpers', () => {
@@ -67,6 +73,42 @@ describe('splash client helpers', () => {
     expect(formatUnavailableError('http://127.0.0.1:8000')).toContain(
       'brew install incoai/tap/splash'
     )
+    expect(formatServeCommand('local/qwen-35b', '/tmp/qwen')).toBe(
+      'splash serve --model local/qwen-35b --model-dir /tmp/qwen'
+    )
+    expect(
+      findServedModel('qwen-35b', [
+        { id: 'local/qwen-35b', name: 'local/qwen-35b', capabilities: ['tools'] },
+      ])?.id
+    ).toBe('local/qwen-35b')
+  })
+
+  it('validates https URLs and rejects path traversal filenames', () => {
+    expect(isHttpsUrl('https://huggingface.co/a/b.gguf')).toBe(true)
+    expect(isHttpsUrl('http://huggingface.co/a/b.gguf')).toBe(false)
+    expect(isHttpsUrl('file:///etc/passwd')).toBe(false)
+    expect(hasUrlScheme('ftp://example.com/a')).toBe(true)
+    expect(hasUrlScheme('/Users/me/model.gguf')).toBe(false)
+
+    expect(isSafeFilename('model.gguf')).toBe(true)
+    expect(isSafeFilename('..')).toBe(false)
+    expect(isSafeFilename('a/b')).toBe(false)
+    expect(isSafeFilename('a\\b')).toBe(false)
+
+    expect(isSafeRelativeFilePath('subdir/tokenizer.json')).toBe(true)
+    expect(isSafeRelativeFilePath('../escape.json')).toBe(false)
+    expect(isSafeRelativeFilePath('/abs/path.json')).toBe(false)
+    expect(isSafeRelativeFilePath('sub\\evil.json')).toBe(false)
+
+    expect(
+      safeFileNameFromUrl('https://example.com/models/qwen.gguf?download=1', 'model.gguf')
+    ).toBe('qwen.gguf')
+    expect(() =>
+      safeFileNameFromUrl('https://example.com/models/%2e%2e', 'model.gguf')
+    ).toThrow(/Unsafe download filename/)
+    expect(() =>
+      safeFileNameFromUrl('https://example.com/models/a%2fb.gguf', 'model.gguf')
+    ).toThrow(/Unsafe download filename/)
   })
 
   it('parses health and /v1/models payloads including Splash metadata', () => {
@@ -158,6 +200,33 @@ describe('splash client helpers', () => {
     })
     expect('repeat_penalty' in normalized).toBe(false)
     expect('mirostat' in normalized).toBe(false)
+
+    const coerced = normalizeSplashRequest({
+      temperature: '',
+      top_p: '0.9',
+      top_k: '40',
+      min_p: '1.5',
+      presence_penalty: '  ',
+      repeat_penalty: '1.25',
+      json_schema: '{"type":"object","properties":{"ok":{"type":"boolean"}}}',
+    })
+    expect(coerced).toEqual({
+      top_p: 0.9,
+      top_k: 40,
+      min_p: 1,
+      repetition_penalty: 1.25,
+      response_format: {
+        type: 'json_schema',
+        json_schema: {
+          name: 'response',
+          schema: { type: 'object', properties: { ok: { type: 'boolean' } } },
+        },
+      },
+    })
+    expect(typeof coerced.repetition_penalty).toBe('number')
+    expect('json_schema' in coerced).toBe(false)
+    expect('temperature' in coerced).toBe(false)
+    expect('presence_penalty' in coerced).toBe(false)
   })
 
   it('parses SSE lines and HTTP error payloads', () => {

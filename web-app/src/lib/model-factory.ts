@@ -443,7 +443,8 @@ export function createCustomFetch(
   parameters: Record<string, unknown>,
   keepLlamacppOnly = false,
   onLlamacppServerError?: () => void,
-  filterNamedSseEvents = false
+  filterNamedSseEvents = false,
+  extraAllowedParamKeys?: ReadonlySet<string>
 ): typeof globalThis.fetch {
   // Params entered via a text input arrive as strings (see InputControl).
   // Providers reject a string where a number is required, so coerce back to a
@@ -486,7 +487,12 @@ export function createCustomFetch(
     const normalised: Record<string, unknown> = {}
     for (const [key, value] of Object.entries(parameters)) {
       if (CLIENT_SIDE_PARAM_KEYS.has(key)) continue
-      if (!keepLlamacppOnly && LLAMACPP_ONLY_PARAM_KEYS.has(key)) continue
+      if (
+        !keepLlamacppOnly &&
+        LLAMACPP_ONLY_PARAM_KEYS.has(key) &&
+        !extraAllowedParamKeys?.has(key)
+      )
+        continue
       const targetKey = WIRE_KEY_REMAP[key] ?? key
       const coerced =
         key === 'samplers'
@@ -1219,33 +1225,45 @@ export class ModelFactory {
     ).replace(/\/+$/, '')
     const apiKey = endpoint?.apiKey || sessionInfo.api_key || ''
 
-    // stripUnsupportedSamplers already dropped unsupported capabilities; here
-    // we translate Jan's repeat_penalty to Splash's repetition_penalty and drop
-    // llama.cpp-only keys that share the `repetition` capability.
+    const SPLASH_ALLOWED_LLAMACPP_KEYS = new Set([
+      'min_p',
+      'json_schema',
+      'repeat_penalty',
+    ])
+    const normalizeRequest = splash?.normalizeRequest?.bind(splash)
+
+    // Keep min_p, json_schema, and repeat_penalty through createCustomFetch so
+    // Splash's normalizer can coerce, clamp, and map them to the documented wire
+    // shape (repeat_penalty -> numeric repetition_penalty,
+    // json_schema -> response_format).
     const splashParams: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(parameters)) {
-      if (v === undefined || k === 'repeat_penalty' || k === 'repeat_last_n') continue
+      if (v === undefined || k === 'repeat_last_n') continue
       splashParams[k] = v
     }
-    if (
-      splashParams.repetition_penalty === undefined &&
-      parameters.repeat_penalty !== undefined
-    ) {
-      splashParams.repetition_penalty = parameters.repeat_penalty
+
+    const baseFetch: typeof globalThis.fetch = async (input, init) => {
+      if (normalizeRequest && (init?.method === 'POST' || !init?.method) && typeof init?.body === 'string') {
+        const parsed = JSON.parse(init.body) as Record<string, unknown>
+        init = { ...init, body: JSON.stringify(normalizeRequest(parsed)) }
+      }
+      return loopbackFetch(input, init)
     }
 
     let customFetch = createCustomFetch(
-      loopbackFetch,
+      baseFetch,
       splashParams,
       false,
       undefined,
-      true
+      true,
+      SPLASH_ALLOWED_LLAMACPP_KEYS
     )
     if (shouldStripReasoningFromContext()) {
       customFetch = withAssistantReasoningStripped(customFetch)
     }
 
-    const model = new OpenAICompatibleChatLanguageModel(modelId, {
+    const wireModelId = sessionInfo.model_id || modelId
+    const model = new OpenAICompatibleChatLanguageModel(wireModelId, {
       provider: 'splash',
       headers: () => ({
         ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),

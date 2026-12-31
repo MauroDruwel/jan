@@ -42,6 +42,7 @@ export type ParsedSseLine =
 const UNSUPPORTED_REQUEST_KEYS: ReadonlySet<string> = new Set([
   'repeat_penalty',
   'repeat_last_n',
+  'json_schema',
   'mirostat',
   'mirostat_tau',
   'mirostat_eta',
@@ -112,6 +113,62 @@ export function isAbsoluteModelPath(modelPath: string): boolean {
   return modelPath.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(modelPath)
 }
 
+/** True only for syntactically valid `https://` URLs. */
+export function isHttpsUrl(raw: string): boolean {
+  try {
+    return new URL(raw).protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+/** True when `raw` carries any URL scheme (`http://`, `https://`, `file://`, etc.). */
+export function hasUrlScheme(raw: string): boolean {
+  return /^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(raw)
+}
+
+/** Single path segment with no separators, traversal, drive colon, or control chars. */
+export function isSafeFilename(name: string): boolean {
+  if (!name || name === '.' || name === '..') return false
+  if (/[/\\:\0-\x1f]/.test(name)) return false
+  return true
+}
+
+/** Relative file path restricted strictly within a model directory. */
+export function isSafeRelativeFilePath(relPath: string): boolean {
+  if (!relPath || isAbsoluteModelPath(relPath) || relPath.includes('\\')) {
+    return false
+  }
+  const segments = relPath.split('/')
+  return segments.length > 0 && segments.every((seg) => isSafeFilename(seg))
+}
+
+/**
+ * Extract a safe basename from an HTTPS URL, throwing on traversal or encoded
+ * path separators. Uses `fallback` only when the URL path has no basename.
+ */
+export function safeFileNameFromUrl(rawUrl: string, fallback: string): string {
+  const parsed = new URL(rawUrl)
+  // Inspect the raw path before WHATWG URL normalization collapses dot-segments
+  // like `/models/%2e%2e` into `/`.
+  const withoutQuery = rawUrl.split('?')[0].split('#')[0]
+  const schemeEnd = withoutQuery.indexOf('://')
+  const pathStart = schemeEnd >= 0 ? withoutQuery.indexOf('/', schemeEnd + 3) : -1
+  const rawPath = pathStart >= 0 ? withoutQuery.slice(pathStart) : parsed.pathname
+  const rawSegment = rawPath.split('/').pop() ?? ''
+  if (!rawSegment) return fallback
+  let decoded = rawSegment
+  try {
+    decoded = decodeURIComponent(rawSegment)
+  } catch {
+    throw new Error(`Invalid URL-encoded filename in ${rawUrl}`)
+  }
+  if (!isSafeFilename(decoded)) {
+    throw new Error(`Unsafe download filename "${decoded}" in ${rawUrl}`)
+  }
+  return decoded
+}
+
 /**
  * True only when `modelPath` is a relative path strictly inside
  * `splash/models/<modelId>/`, protecting external imports during delete/rename.
@@ -147,10 +204,13 @@ export function formatServeCommand(
   modelPath: string,
   opts: SplashServeCommandOpts = {}
 ): string {
+  const serveModelId = modelId.startsWith('local/')
+    ? modelId
+    : `local/${modelId}`
   const parts = [
     'splash serve',
     '--model',
-    shellQuote(`local/${modelId}`),
+    shellQuote(serveModelId),
     '--model-dir',
     shellQuote(modelPath),
   ]
@@ -281,14 +341,61 @@ export function mergeCatalogModels<
   return merged
 }
 
+/**
+ * Match a Jan model ID against live models returned by Splash `/v1/models`.
+ * Accepts exact matches and the documented `local/<modelId>` prefix contract.
+ */
+export function findServedModel(
+  modelId: string,
+  remote: SplashRemoteModel[]
+): SplashRemoteModel | undefined {
+  const exact = remote.find((m) => m.id === modelId)
+  if (exact) return exact
+  if (!modelId.startsWith('local/')) {
+    return remote.find((m) => m.id === `local/${modelId}`)
+  }
+  return undefined
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
+}
+
+function toFiniteNumber(value: unknown): number | undefined {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : undefined
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return undefined
+    const parsed = Number(trimmed)
+    return Number.isFinite(parsed) ? parsed : undefined
+  }
+  return undefined
+}
+
+function parseJsonSchemaObject(raw: unknown): Record<string, unknown> | undefined {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    return raw as Record<string, unknown>
+  }
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /**
  * Normalize an OpenAI-compatible chat request payload for Splash's documented
  * sampling contract (`docs/api.md`):
- * - maps `repeat_penalty` -> `repetition_penalty`
+ * - maps `repeat_penalty` -> numeric `repetition_penalty`
+ * - maps `json_schema` -> OpenAI `response_format` when unset
  * - clamps supported sampler ranges so Splash does not reject with HTTP 400
  * - strips unsupported llama.cpp-only sampler keys
  */
@@ -303,43 +410,60 @@ export function normalizeSplashRequest(
   }
 
   // Translate Jan's llama.cpp-style name to Splash's documented field name.
-  if (out.repetition_penalty === undefined && input.repeat_penalty != null) {
-    const rep = Number(input.repeat_penalty)
-    if (Number.isFinite(rep) && rep > 0) out.repetition_penalty = rep
-  } else if (out.repetition_penalty !== undefined) {
-    const rep = Number(out.repetition_penalty)
-    if (!Number.isFinite(rep) || rep <= 0) delete out.repetition_penalty
+  if (out.repetition_penalty !== undefined) {
+    const rep = toFiniteNumber(out.repetition_penalty)
+    if (rep === undefined || rep <= 0) delete out.repetition_penalty
     else out.repetition_penalty = rep
+  } else if (input.repeat_penalty !== undefined) {
+    const rep = toFiniteNumber(input.repeat_penalty)
+    if (rep !== undefined && rep > 0) out.repetition_penalty = rep
   }
 
-  if (out.temperature !== undefined && out.temperature !== null) {
-    const temp = Number(out.temperature)
-    if (Number.isFinite(temp)) out.temperature = clamp(temp, 0, 2)
+  if (out.response_format === undefined && input.json_schema !== undefined) {
+    const schema = parseJsonSchemaObject(input.json_schema)
+    if (schema) {
+      out.response_format = {
+        type: 'json_schema',
+        json_schema: {
+          name: 'response',
+          schema,
+        },
+      }
+    }
+  }
+
+  if (out.temperature !== undefined) {
+    const temp = toFiniteNumber(out.temperature)
+    if (temp !== undefined) out.temperature = clamp(temp, 0, 2)
     else delete out.temperature
   }
 
-  if (out.top_p !== undefined && out.top_p !== null) {
-    const topP = Number(out.top_p)
-    if (Number.isFinite(topP) && topP > 0) out.top_p = clamp(topP, Number.EPSILON, 1)
+  if (out.top_p !== undefined) {
+    const topP = toFiniteNumber(out.top_p)
+    if (topP !== undefined && topP > 0) out.top_p = clamp(topP, Number.EPSILON, 1)
     else delete out.top_p
   }
 
-  if (out.top_k !== undefined && out.top_k !== null) {
-    const topK = Math.trunc(Number(out.top_k))
-    if (Number.isFinite(topK)) out.top_k = topK < -1 ? -1 : topK
-    else delete out.top_k
+  if (out.top_k !== undefined) {
+    const topK = toFiniteNumber(out.top_k)
+    if (topK !== undefined) {
+      const truncated = Math.trunc(topK)
+      out.top_k = truncated < -1 ? -1 : truncated
+    } else {
+      delete out.top_k
+    }
   }
 
-  if (out.min_p !== undefined && out.min_p !== null) {
-    const minP = Number(out.min_p)
-    if (Number.isFinite(minP)) out.min_p = clamp(minP, 0, 1)
+  if (out.min_p !== undefined) {
+    const minP = toFiniteNumber(out.min_p)
+    if (minP !== undefined) out.min_p = clamp(minP, 0, 1)
     else delete out.min_p
   }
 
   for (const key of ['presence_penalty', 'frequency_penalty'] as const) {
-    if (out[key] !== undefined && out[key] !== null) {
-      const val = Number(out[key])
-      if (Number.isFinite(val)) out[key] = clamp(val, -2, 2)
+    if (out[key] !== undefined) {
+      const val = toFiniteNumber(out[key])
+      if (val !== undefined) out[key] = clamp(val, -2, 2)
       else delete out[key]
     }
   }

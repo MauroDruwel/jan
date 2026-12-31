@@ -60,6 +60,7 @@ const mockStartModel = vi.fn().mockResolvedValue(undefined)
 
 const hostMock = vi.hoisted(() => ({
   providerFetch: vi.fn(),
+  services: { get: vi.fn() },
 }))
 vi.mock('@/lib/extensions/host', () => ({
   getExtensionHost: () => hostMock,
@@ -631,5 +632,73 @@ describe('createCustomFetch — llamacpp 500 handling', () => {
       body: '{}',
     })
     expect(onErr).not.toHaveBeenCalled()
+  })
+
+  it('forwards min_p, json_schema, and numeric repeat_penalty through Splash wire path', async () => {
+    const { OpenAICompatibleChatLanguageModel } = await import('@ai-sdk/openai-compatible')
+    const { fetch: httpFetch } = await import('@tauri-apps/plugin-http')
+    const { normalizeSplashRequest } = await import(
+      '../../../../extensions/splash-extension/src/client'
+    )
+    const mockSplash = {
+      getModelProps: vi.fn(),
+      unload: vi.fn(),
+      getEndpoint: vi.fn(() => ({ baseUrl: 'http://127.0.0.1:8000/v1', apiKey: 'k' })),
+      findSession: vi.fn(async () => ({
+        pid: 0,
+        port: 8000,
+        model_id: 'local/qwen-35b',
+        is_embedding: false,
+        api_key: 'k',
+      })),
+      normalizeRequest: vi.fn(normalizeSplashRequest),
+    }
+    hostMock.services.get.mockReturnValue(mockSplash)
+    vi.mocked(httpFetch).mockResolvedValueOnce(new Response('{}', { status: 200 }))
+
+    const provider: ProviderObject = {
+      provider: 'splash',
+      api_key: '',
+      base_url: 'http://127.0.0.1:8000/v1',
+      models: [],
+      settings: [],
+      active: true,
+    }
+
+    await ModelFactory.createModel('qwen-35b', provider, {
+      temperature: '3.5',
+      min_p: '0.1',
+      repeat_penalty: '1.15',
+      repeat_last_n: 64,
+      json_schema: '{"type":"object","properties":{"a":{"type":"number"}}}',
+    })
+
+    const lastCall = vi.mocked(OpenAICompatibleChatLanguageModel).mock.calls.at(-1)!
+    expect(lastCall[0]).toBe('local/qwen-35b')
+    const splashFetch = lastCall[1].fetch!
+    await splashFetch('http://127.0.0.1:8000/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'local/qwen-35b', messages: [] }),
+    })
+
+    const sent = JSON.parse(String(vi.mocked(httpFetch).mock.calls.at(-1)![1]?.body))
+    expect(sent).toEqual({
+      model: 'local/qwen-35b',
+      messages: [],
+      temperature: 2,
+      min_p: 0.1,
+      repetition_penalty: 1.15,
+      response_format: {
+        type: 'json_schema',
+        json_schema: {
+          name: 'response',
+          schema: { type: 'object', properties: { a: { type: 'number' } } },
+        },
+      },
+    })
+    expect(typeof sent.repetition_penalty).toBe('number')
+    expect('repeat_penalty' in sent).toBe(false)
+    expect('repeat_last_n' in sent).toBe(false)
+    expect('json_schema' in sent).toBe(false)
   })
 })

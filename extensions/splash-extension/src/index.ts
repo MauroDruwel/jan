@@ -42,10 +42,14 @@ import {
   createCombinedAbort,
   detectModelFormat,
   extractErrorMessage,
+  findServedModel,
   formatServeCommand,
   formatUnavailableError,
+  hasUrlScheme,
   isAbsoluteModelPath,
+  isHttpsUrl,
   isManagedSubpath,
+  isSafeRelativeFilePath,
   isValidModelId,
   mergeCatalogModels,
   normalizeBaseUrl,
@@ -55,6 +59,8 @@ import {
   parseModelsResponse,
   parseSseLine,
   portFromBaseUrl,
+  safeFileNameFromUrl,
+  shellQuote,
   type SplashHealthStatus,
   type SplashRemoteModel,
 } from './client'
@@ -84,10 +90,9 @@ interface ActiveSession {
   ctxSize: number
 }
 
-function fileNameFromUrlOrPath(raw: string, fallback: string): string {
-  const withoutQuery = raw.split('?')[0].split('#')[0]
-  const name = withoutQuery.split(/[\\/]/).pop()
-  return name && name.length > 0 ? name : fallback
+interface SecretSettingsStore {
+  get<T extends string>(key: string): Promise<T | undefined>
+  set(key: string, value: string): Promise<void>
 }
 
 function dirOf(filePath: string): string {
@@ -95,10 +100,24 @@ function dirOf(filePath: string): string {
   return idx > 0 ? filePath.slice(0, idx) : filePath
 }
 
+function stripApiKeyFromSettings(
+  settings: SettingComponentProps[]
+): SettingComponentProps[] {
+  return settings.map((setting) =>
+    setting.key === 'api_key'
+      ? {
+          ...setting,
+          controllerProps: { ...setting.controllerProps, value: '' },
+        }
+      : setting
+  )
+}
+
 export async function activate(ctx: InternalExtensionContext): Promise<void> {
   const engine = new SplashExtension(
     ctx.internal.services,
-    ctx.internal.loopbackFetch
+    ctx.internal.loopbackFetch,
+    ctx.settings
   )
   ctx.subscriptions.add(ctx.internal.engines.register(engine))
   const service: SplashService = {
@@ -106,6 +125,7 @@ export async function activate(ctx: InternalExtensionContext): Promise<void> {
     unload: (modelId) => engine.unload(modelId),
     findSession: (modelId) => engine.findSession(modelId),
     getEndpoint: () => engine.getEndpoint(),
+    normalizeRequest: (input) => normalizeSplashRequest(input),
   }
   ctx.subscriptions.add(
     ctx.internal.services.provide(ServiceKeys.Splash, service)
@@ -129,26 +149,55 @@ export default class SplashExtension extends AIEngine {
 
   constructor(
     private readonly services: Pick<ServiceRegistry, 'get'>,
-    private readonly loopbackFetch: LoopbackFetch
+    private readonly loopbackFetch: LoopbackFetch,
+    private readonly secretSettings?: SecretSettingsStore
   ) {
     super()
   }
 
   async start(): Promise<void> {
+    const legacyApiKey = this.readLegacyApiKeyFromLocalStorage()
     const defaults = structuredClone(SETTINGS)
     this.registerSettings(defaults)
 
     const loaded: Record<string, unknown> = {}
     for (const item of defaults) {
+      if (item.key === 'api_key') continue
       loaded[item.key] = await this.getSetting(
         item.key,
         item.controllerProps.value
       )
     }
+
+    let apiKey = ''
+    if (this.secretSettings) {
+      try {
+        const storedSecret = await this.secretSettings.get<string>('api_key')
+        if (storedSecret) {
+          apiKey = storedSecret
+        } else if (legacyApiKey) {
+          await this.secretSettings.set('api_key', legacyApiKey)
+          apiKey = legacyApiKey
+        }
+      } catch (err) {
+        logger.warn('Failed to access Splash API key in keyring:', err)
+        apiKey = legacyApiKey
+      }
+    } else {
+      apiKey = legacyApiKey
+    }
+    loaded.api_key = apiKey
+
     this.config = loaded
     this.applyDerivedConfig()
     await this.getProviderPath()
     logger.info('Splash provider registered at', this.baseUrl())
+  }
+
+  private readLegacyApiKeyFromLocalStorage(): string {
+    const entry = this.readSettings().find((item) => item.key === 'api_key')
+    const raw = entry?.controllerProps?.value
+    return typeof raw === 'string' ? raw.trim() : ''
   }
 
   getEndpoint(): { baseUrl: string; apiKey: string } {
@@ -207,12 +256,19 @@ export default class SplashExtension extends AIEngine {
     try {
       const saved = this.readSettings()
       for (const s of settings) {
+        if (s.key === 'api_key') {
+          s.controllerProps.value = ''
+          continue
+        }
         const prev = saved.find((item) => item.key === s.key)
         if (prev?.controllerProps?.value !== undefined) {
           s.controllerProps.value = prev.controllerProps.value
         }
       }
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
+      localStorage.setItem(
+        SETTINGS_KEY,
+        JSON.stringify(stripApiKeyFromSettings(settings))
+      )
     } catch (err) {
       logger.error('Failed to register Splash settings:', err)
     }
@@ -232,14 +288,46 @@ export default class SplashExtension extends AIEngine {
 
   override async getSettings(): Promise<SettingComponentProps[]> {
     const stored = this.readSettings()
-    return stored.length > 0 ? stored : structuredClone(SETTINGS)
+    const base = stored.length > 0 ? stored : structuredClone(SETTINGS)
+    return base.map((setting) =>
+      setting.key === 'api_key'
+        ? {
+            ...setting,
+            controllerProps: {
+              ...setting.controllerProps,
+              value: this.apiKey(),
+            },
+          }
+        : setting
+    )
   }
 
   override async updateSettings(
     componentProps: Partial<SettingComponentProps>[]
   ): Promise<void> {
+    const apiKeyPatch = componentProps.find((p) => p.key === 'api_key')
+    let nextApiKey = this.apiKey()
+    if (apiKeyPatch?.controllerProps) {
+      nextApiKey =
+        typeof apiKeyPatch.controllerProps.value === 'string'
+          ? apiKeyPatch.controllerProps.value.trim()
+          : ''
+      if (this.secretSettings) {
+        await this.secretSettings.set('api_key', nextApiKey)
+      }
+    }
+
     const current = await this.getSettings()
     const updated = current.map((setting) => {
+      if (setting.key === 'api_key') {
+        return {
+          ...setting,
+          controllerProps: {
+            ...setting.controllerProps,
+            value: nextApiKey,
+          },
+        }
+      }
       const patch = componentProps.find((p) => p.key === setting.key)
       if (patch?.controllerProps) {
         return {
@@ -252,7 +340,10 @@ export default class SplashExtension extends AIEngine {
       }
       return setting
     })
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(updated))
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify(stripApiKeyFromSettings(updated))
+    )
     for (const s of updated) {
       this.config[s.key] = s.controllerProps.value
     }
@@ -273,7 +364,7 @@ export default class SplashExtension extends AIEngine {
   }
 
   private async collectManagedModelIds(): Promise<string[]> {
-    const root = await this.modelsDir()
+    const root = (await this.modelsDir()).replace(/\/+$/, '')
     if (!(await fs.existsSync(root))) {
       await fs.mkdir(root)
       return []
@@ -284,7 +375,8 @@ export default class SplashExtension extends AIEngine {
       const dir = stack.pop()!
       const yaml = await joinPath([dir, 'model.yml'])
       if (await fs.existsSync(yaml)) {
-        ids.push(dir.slice(root.length + 1))
+        const id = dir.slice(root.length + 1)
+        if (isValidModelId(id)) ids.push(id)
         continue
       }
       const children = await fs.readdirSync(dir)
@@ -388,18 +480,22 @@ export default class SplashExtension extends AIEngine {
     return mergeCatalogModels(managed, remoteInfos)
   }
 
+  private findCachedRemote(modelId: string): SplashRemoteModel | undefined {
+    return findServedModel(modelId, Array.from(this.remoteCache.values()))
+  }
+
   override async get(modelId: string): Promise<modelInfo | undefined> {
     const cfg = await this.readModelConfig(modelId)
     if (cfg) return this.toModelInfo(modelId, cfg)
-    const cached = this.remoteCache.get(modelId)
+    const cached = this.findCachedRemote(modelId)
     if (cached) return this.remoteToModelInfo(cached)
     const remote = await this.fetchRemoteModels()
-    const match = remote?.find((m) => m.id === modelId)
+    const match = remote ? findServedModel(modelId, remote) : undefined
     return match ? this.remoteToModelInfo(match) : undefined
   }
 
   async getModelContextLimit(modelId: string): Promise<number | undefined> {
-    const live = this.remoteCache.get(modelId)
+    const live = this.findCachedRemote(modelId)
     if (live?.contextLength) return live.contextLength
 
     const cfg = await this.readModelConfig(modelId)
@@ -427,13 +523,13 @@ export default class SplashExtension extends AIEngine {
 
   async getModelProps(modelId: string): Promise<LocalModelProps | undefined> {
     const active = this.sessions.get(modelId)
-    const remote = this.remoteCache.get(modelId)
+    const remote = this.findCachedRemote(modelId)
     if (!active && !remote) return undefined
 
     const nCtx = active?.ctxSize ?? remote?.contextLength ?? this.defaultCtxLen()
     return {
       nCtx,
-      modelAlias: modelId,
+      modelAlias: active?.session.model_id ?? remote?.id ?? modelId,
       ...(remote?.capabilities.includes('vision')
         ? { modalities: { vision: true, video: false, audio: false } }
         : {}),
@@ -505,11 +601,22 @@ export default class SplashExtension extends AIEngine {
       throw new Error(formatUnavailableError(baseUrl, targetOpts))
     }
 
-    if (remote.length > 0 && !remote.some((m) => m.id === modelId)) {
+    if (remote.length === 0) {
+      const cmd = resolvedPath
+        ? formatServeCommand(modelId, resolvedPath, targetOpts)
+        : `splash serve --model ${shellQuote(modelId)}`
+      throw new Error(
+        `Splash at ${baseUrl} is running, but /v1/models returned no models. ` +
+          `Start Splash with a model using: ${cmd}`
+      )
+    }
+
+    const remoteMatch = findServedModel(modelId, remote)
+    if (!remoteMatch) {
       const serving = remote.map((m) => m.id).join(', ')
       const cmd = resolvedPath
         ? formatServeCommand(modelId, resolvedPath, targetOpts)
-        : `splash serve --model ${modelId}`
+        : `splash serve --model ${shellQuote(modelId)}`
       throw new Error(
         `Splash at ${baseUrl} is currently serving [${serving}], not "${modelId}". ` +
           `Restart Splash with: ${cmd}`
@@ -520,18 +627,17 @@ export default class SplashExtension extends AIEngine {
       this.sessions.clear()
     }
 
-    const remoteMatch = remote.find((m) => m.id === modelId)
     const rawCtx = overrideSettings?.ctx_len ?? overrideSettings?.ctx_size
     const parsedCtx = Number(rawCtx)
     const ctxSize =
       Number.isInteger(parsedCtx) && parsedCtx > 0
         ? parsedCtx
-        : remoteMatch?.contextLength ?? this.defaultCtxLen()
+        : remoteMatch.contextLength ?? this.defaultCtxLen()
 
     const session: SessionInfo = {
       pid: 0,
       port: portFromBaseUrl(baseUrl),
-      model_id: modelId,
+      model_id: remoteMatch.id,
       is_embedding: isEmbedding,
       api_key: this.apiKey(),
     }
@@ -561,6 +667,11 @@ export default class SplashExtension extends AIEngine {
     const payload = normalizeSplashRequest(
       opts as unknown as Record<string, unknown>
     )
+    const active =
+      typeof opts.model === 'string' ? this.sessions.get(opts.model) : undefined
+    if (active) {
+      payload.model = active.session.model_id
+    }
     const body = JSON.stringify(payload)
 
     if (opts.stream) {
@@ -672,12 +783,12 @@ export default class SplashExtension extends AIEngine {
       throw new Error(`Model ${modelId} already exists`)
     }
 
-    if (opts.modelPath.startsWith('https://')) {
+    if (isHttpsUrl(opts.modelPath)) {
       await this.importFromHttps(modelId, modelDir, configPath, opts)
       return
     }
-    if (opts.modelPath.startsWith('http://')) {
-      throw new Error('Insecure http:// model downloads are not supported; use https://.')
+    if (hasUrlScheme(opts.modelPath)) {
+      throw new Error('Only https:// model downloads are supported.')
     }
 
     await this.importFromLocalPath(modelId, modelDir, configPath, opts)
@@ -691,7 +802,8 @@ export default class SplashExtension extends AIEngine {
   ): Promise<void> {
     const format = detectModelFormat(opts.modelPath)
     const fallbackName = format === 'mlx' ? 'model.safetensors' : 'model.gguf'
-    const mainFile = fileNameFromUrlOrPath(opts.modelPath, fallbackName)
+    const mainFile = safeFileNameFromUrl(opts.modelPath, fallbackName)
+    const seenFiles = new Set<string>([mainFile])
     const relMain = `${SPLASH_MODELS_PREFIX}${modelId}/${mainFile}`
     const absMain = await joinPath([modelDir, mainFile])
 
@@ -713,7 +825,14 @@ export default class SplashExtension extends AIEngine {
 
     let relMmproj: string | undefined
     if (opts.mmprojPath) {
-      const mmFile = fileNameFromUrlOrPath(opts.mmprojPath, 'mmproj.gguf')
+      if (!isHttpsUrl(opts.mmprojPath)) {
+        throw new Error('Only https:// mmproj sidecar downloads are supported.')
+      }
+      const mmFile = safeFileNameFromUrl(opts.mmprojPath, 'mmproj.gguf')
+      if (seenFiles.has(mmFile)) {
+        throw new Error(`Duplicate download filename: ${mmFile}`)
+      }
+      seenFiles.add(mmFile)
       relMmproj = `${SPLASH_MODELS_PREFIX}${modelId}/${mmFile}`
       items.push({
         url: opts.mmprojPath,
@@ -726,7 +845,14 @@ export default class SplashExtension extends AIEngine {
 
     let relDraft: string | undefined
     if (opts.specDraftPath) {
-      const draftFile = fileNameFromUrlOrPath(opts.specDraftPath, 'draft.gguf')
+      if (!isHttpsUrl(opts.specDraftPath)) {
+        throw new Error('Only https:// draft model sidecar downloads are supported.')
+      }
+      const draftFile = safeFileNameFromUrl(opts.specDraftPath, 'draft.gguf')
+      if (seenFiles.has(draftFile)) {
+        throw new Error(`Duplicate download filename: ${draftFile}`)
+      }
+      seenFiles.add(draftFile)
       relDraft = `${SPLASH_MODELS_PREFIX}${modelId}/${draftFile}`
       items.push({
         url: opts.specDraftPath,
@@ -737,6 +863,16 @@ export default class SplashExtension extends AIEngine {
 
     if (opts.files?.length) {
       for (const file of opts.files) {
+        if (!isHttpsUrl(file.url)) {
+          throw new Error(`Only https:// sidecar downloads are supported: ${file.filename}`)
+        }
+        if (!isSafeRelativeFilePath(file.filename)) {
+          throw new Error(`Unsafe sidecar filename: ${file.filename}`)
+        }
+        if (seenFiles.has(file.filename)) {
+          throw new Error(`Duplicate download filename: ${file.filename}`)
+        }
+        seenFiles.add(file.filename)
         items.push({
           url: file.url,
           save_path: await joinPath([modelDir, file.filename]),
@@ -816,8 +952,17 @@ export default class SplashExtension extends AIEngine {
     if (!(await fs.existsSync(opts.modelPath))) {
       throw new Error(`Model path not found: ${opts.modelPath}`)
     }
+    if (opts.mmprojPath && hasUrlScheme(opts.mmprojPath)) {
+      throw new Error(`Local mmproj path cannot be a URL: ${opts.mmprojPath}`)
+    }
+    if (opts.specDraftPath && hasUrlScheme(opts.specDraftPath)) {
+      throw new Error(`Local draft model path cannot be a URL: ${opts.specDraftPath}`)
+    }
 
     const stat = await fs.fileStat(opts.modelPath)
+    if (!stat) {
+      throw new Error(`Unable to stat model path: ${opts.modelPath}`)
+    }
     const format = detectModelFormat(opts.modelPath)
     const capabilities = await this.detectCapabilities(
       opts.modelPath,
@@ -852,8 +997,9 @@ export default class SplashExtension extends AIEngine {
     } catch (err) {
       logger.warn(`Failed to cancel Splash download for ${modelId}:`, err)
     }
+    if (!isValidModelId(modelId)) return
     const modelDir = await joinPath([await this.modelsDir(), modelId])
-    if (isValidModelId(modelId) && (await fs.existsSync(modelDir))) {
+    if (await fs.existsSync(modelDir)) {
       await fs.rm(modelDir).catch((err: unknown) => {
         logger.warn(`Failed to remove Splash temp folder for ${modelId}:`, err)
       })
@@ -872,6 +1018,13 @@ export default class SplashExtension extends AIEngine {
     const modelDir = await joinPath([await this.modelsDir(), modelId])
     const configPath = await joinPath([modelDir, 'model.yml'])
     if (!(await fs.existsSync(configPath))) {
+      const liveMatch = this.findCachedRemote(modelId)
+      if (this.sessions.delete(modelId) || liveMatch) {
+        if (liveMatch) this.remoteCache.delete(liveMatch.id)
+        throw new Error(
+          `Model ${modelId} is served externally by Splash and has no local Jan files to delete. Stop it in your Splash server instead.`
+        )
+      }
       throw new Error(`Model ${modelId} does not exist`)
     }
 
@@ -954,9 +1107,11 @@ export default class SplashExtension extends AIEngine {
     const active = this.sessions.get(modelId)
     if (active) {
       this.sessions.delete(modelId)
+      const nextSessionModelId =
+        active.session.model_id === modelId ? nextId : active.session.model_id
       this.sessions.set(nextId, {
         ...active,
-        session: { ...active.session, model_id: nextId },
+        session: { ...active.session, model_id: nextSessionModelId },
       })
     }
   }
@@ -995,7 +1150,7 @@ export default class SplashExtension extends AIEngine {
   }
 
   override async isToolSupported(modelId: string): Promise<boolean> {
-    const live = this.remoteCache.get(modelId)
+    const live = this.findCachedRemote(modelId)
     if (live?.capabilities.includes('tools')) return true
 
     const cfg = await this.readModelConfig(modelId)

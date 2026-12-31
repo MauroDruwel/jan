@@ -11,7 +11,22 @@
     "publisher": "Jan",
     "apiVersion": "^1.0.0",
     "main": "dist/index.js",
-    "permissions": []
+    "permissions": [],
+    "contributes": {
+      "settings": [
+        {
+          "key": "api_key",
+          "title": "API Key (optional)",
+          "description": "Splash listens on localhost without authentication by default. Set this only if you launched Splash with --api-key or SPLASH_API_KEY.",
+          "secret": true,
+          "control": {
+            "type": "input",
+            "placeholder": "Leave empty for a default local server",
+            "default": ""
+          }
+        }
+      ]
+    }
   },
   "engine": "splash",
   "author": "Jan <service@jan.ai>",

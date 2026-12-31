@@ -109,6 +109,8 @@ export interface SplashService extends LocalEngineService {
   findSession(modelId: string): Promise<SessionInfo | null>
   /** Normalized OpenAI-compatible base URL (ending in `/v1`) and optional API key. */
   getEndpoint(): { baseUrl: string; apiKey: string }
+  /** Normalize a chat request payload to Splash's OpenAI-compatible contract. */
+  normalizeRequest(input: Record<string, unknown>): Record<string, unknown>
 }
 
 export const ServiceKeys = {

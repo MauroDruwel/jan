@@ -28,7 +28,12 @@ describe('local engine lookups', () => {
     h.services = registry
     const llama = { ...engine(), getDevices: vi.fn(), reconcileEngineDevices: vi.fn() }
     const mlx = engine()
-    const splash = { ...engine(), findSession: vi.fn(), getEndpoint: vi.fn() }
+    const splash = {
+      ...engine(),
+      findSession: vi.fn(),
+      getEndpoint: vi.fn(),
+      normalizeRequest: vi.fn((input: Record<string, unknown>) => input),
+    }
     registry.provide(ServiceKeys.Llamacpp, llama)
     registry.provide(ServiceKeys.Mlx, mlx)
     registry.provide(ServiceKeys.Splash, splash)

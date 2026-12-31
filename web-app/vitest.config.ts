@@ -32,6 +32,7 @@ export default defineConfig({
       '@janhq/download-extension': path.resolve(__dirname, '../extensions/download-extension/dist/index.js'),
       '@janhq/llamacpp-extension': path.resolve(__dirname, '../extensions/llamacpp-extension/dist/index.js'),
       '@janhq/mlx-extension': path.resolve(__dirname, '../extensions/mlx-extension/dist/index.js'),
+      '@janhq/splash-extension': path.resolve(__dirname, '../extensions/splash-extension/dist/index.js'),
       '@janhq/rag-extension': path.resolve(__dirname, '../extensions/rag-extension/dist/index.js'),
       '@janhq/vector-db-extension': path.resolve(__dirname, '../extensions/vector-db-extension/dist/index.js'),
       // Resolve the plugin to guest-js source, not its built dist-js, so

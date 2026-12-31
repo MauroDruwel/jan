@@ -1824,6 +1824,18 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@janhq/splash-extension@workspace:extensions/splash-extension":
+  version: 0.0.0-use.local
+  resolution: "@janhq/splash-extension@workspace:extensions/splash-extension"
+  dependencies:
+    "@janhq/core": "workspace:*"
+    jsdom: "npm:^26.1.0"
+    rolldown: "npm:1.0.0-beta.1"
+    typescript: "npm:5.9.2"
+    vitest: "npm:3.2.7"
+  languageName: unknown
+  linkType: soft
+
 "@janhq/tauri-plugin-agent-tools-api@link:../src-tauri/plugins/tauri-plugin-agent-tools::locator=%40janhq%2Fweb-app%40workspace%3Aweb-app":
   version: 0.0.0-use.local
   resolution: "@janhq/tauri-plugin-agent-tools-api@link:../src-tauri/plugins/tauri-plugin-agent-tools::locator=%40janhq%2Fweb-app%40workspace%3Aweb-app"

@@ -271,7 +271,7 @@ fn starts_with_components(parts: &[String], prefix: &[&str]) -> bool {
 /// app itself stores are taken: see [`is_model_path`].
 pub fn in_place_model_paths(data_folder: &Path) -> Vec<PathBuf> {
     let mut configs = Vec::new();
-    for engine in ["llamacpp", "mlx"] {
+    for engine in ["llamacpp", "mlx", "splash"] {
         collect_model_configs(&data_folder.join(engine).join("models"), 4, &mut configs);
     }
     let mut paths: Vec<PathBuf> = Vec::new();
@@ -307,7 +307,7 @@ fn is_model_path(key: &str, path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("gguf"))
         && !path.is_dir();
     match key {
-        "mmproj_path" => gguf,
+        "mmproj_path" | "spec_draft_path" => gguf,
         "model_path" => gguf || holds_mlx_weights(path),
         _ => false,
     }
@@ -610,6 +610,18 @@ mod tests {
             "m2",
             &format!("model_path: {}\n", mlx_dir.display()),
         );
+        let draft = tmp.path().join("external").join("draft.gguf");
+        fs::write(&draft, "d").unwrap();
+        write_model_yml(
+            &data,
+            "splash",
+            "m4",
+            &format!(
+                "model_path: {}\nspec_draft_path: {}\n",
+                weights.display(),
+                draft.display()
+            ),
+        );
         // Relative paths stay data-folder paths.
         write_model_yml(
             &data,
@@ -620,7 +632,7 @@ mod tests {
 
         let mut found = in_place_model_paths(&data);
         found.sort();
-        let mut expected = vec![weights, mmproj, mlx_dir];
+        let mut expected = vec![weights, mmproj, mlx_dir, draft];
         expected.sort();
         assert_eq!(found, expected);
     }
