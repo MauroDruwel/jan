@@ -269,7 +269,12 @@ function ProviderDetail() {
 
   useEffect(() => {
     if (!provider) return
-    if (provider.provider === 'llamacpp' || provider.provider === 'mlx') return
+    if (
+      provider.provider === 'llamacpp' ||
+      provider.provider === 'mlx' ||
+      provider.provider === 'splash'
+    )
+      return
     setApiKeysDraft(providerRemoteApiKeyChain(provider).join('\n'))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [providerName, provider?.api_key, JSON.stringify(provider?.api_key_fallbacks ?? [])])
@@ -720,12 +725,25 @@ function ProviderDetail() {
               </div>
             )}
 
+            {provider?.provider === 'splash' && (
+              <div className="flex items-start gap-2 rounded-md border border-main-view-fg/10 bg-main-view-fg/5 px-3 py-2 text-xs text-muted-foreground">
+                <IconInfoCircle size={16} className="mt-0.5 shrink-0" />
+                <span>
+                  {t('providers:splashExternalServer', {
+                    defaultValue:
+                      'Splash runs as an external local server on Apple Silicon (M3+, macOS 26.4+). Install with `brew install incoai/tap/splash` and start it with `splash serve --model <id>` before loading a model in Jan.',
+                  })}
+                </span>
+              </div>
+            )}
+
             <div
               className={cn(
                 'flex flex-col gap-3',
                 provider &&
                   (provider.provider === 'llamacpp' ||
-                    provider.provider === 'mlx') &&
+                    provider.provider === 'mlx' ||
+                    provider.provider === 'splash') &&
                   'flex-col-reverse'
               )}
             >
@@ -735,14 +753,16 @@ function ProviderDetail() {
                 !(
                 isPredefinedProvider &&
                 provider?.provider !== 'llamacpp' &&
-                provider?.provider !== 'mlx'
+                provider?.provider !== 'mlx' &&
+                provider?.provider !== 'splash'
               ) && (
               <Card>
                 {provider?.settings.map((setting, settingIndex) => {
                   if (
                     setting.key === 'api-key' &&
                     provider?.provider !== 'llamacpp' &&
-                    provider?.provider !== 'mlx'
+                    provider?.provider !== 'mlx' &&
+                    provider?.provider !== 'splash'
                   ) {
                     return null
                   }
@@ -851,7 +871,8 @@ function ProviderDetail() {
               {provider &&
                 !extensionSource &&
                 provider.provider !== 'llamacpp' &&
-                provider.provider !== 'mlx' && (
+                provider.provider !== 'mlx' &&
+                provider.provider !== 'splash' && (
                   <Card>
                     {provider.provider === 'azure' && (
                       <div className="space-y-2 mb-4">
@@ -1055,7 +1076,8 @@ function ProviderDetail() {
                       {provider &&
                         !extensionSource &&
                         provider.provider !== 'llamacpp' &&
-                        provider.provider !== 'mlx' && (
+                        provider.provider !== 'mlx' &&
+                        provider.provider !== 'splash' && (
                         <>
                           <Button
                             variant="secondary"
@@ -1080,7 +1102,8 @@ function ProviderDetail() {
                       )}
                       {provider &&
                         (provider.provider === 'llamacpp' ||
-                          provider.provider === 'mlx') && (
+                          provider.provider === 'mlx' ||
+                          provider.provider === 'splash') && (
                           <DialogDeleteAllModels provider={provider} />
                         )}
                       {provider && provider.provider === 'llamacpp' && (
@@ -1103,7 +1126,9 @@ function ProviderDetail() {
                           }
                         />
                       )}
-                      {provider && provider.provider === 'mlx' && (
+                      {provider &&
+                        (provider.provider === 'mlx' ||
+                          provider.provider === 'splash') && (
                           <ImportMlxModelDialog
                             provider={provider}
                             onSuccess={handleModelImportSuccess}
@@ -1189,7 +1214,8 @@ function ProviderDetail() {
                             )}
                             {provider &&
                               (provider.provider === 'llamacpp' ||
-                                provider.provider === 'mlx') && (
+                                provider.provider === 'mlx' ||
+                                provider.provider === 'splash') && (
                                 <div className="ml-2">
                                   {activeModels.some(
                                     (activeModel) => activeModel === model.id

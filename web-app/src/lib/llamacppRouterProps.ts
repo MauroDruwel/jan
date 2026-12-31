@@ -3,6 +3,7 @@ import {
   type LlamacppService,
   type LocalEngineService,
   type MlxService,
+  type SplashService,
 } from '@janhq/core'
 import { getExtensionHost } from '@/lib/extensions/host'
 
@@ -14,13 +15,17 @@ export const getLlamacppExtension = (): LlamacppService | undefined =>
 export const getMlxExtension = (): MlxService | undefined =>
   getExtensionHost().services.get(ServiceKeys.Mlx)
 
+export const getSplashExtension = (): SplashService | undefined =>
+  getExtensionHost().services.get(ServiceKeys.Splash)
+
 /** Local providers expose a launched context window via `getModelProps`; remote
- *  providers have none. Returns undefined for anything but llamacpp/mlx. */
+ *  providers have none. Returns undefined for anything but llamacpp/mlx/splash. */
 export const getLocalPropsExtension = (
   provider?: string
 ): LocalEngineService | undefined => {
   if (provider === 'llamacpp') return getLlamacppExtension()
   if (provider === 'mlx') return getMlxExtension()
+  if (provider === 'splash') return getSplashExtension()
   return undefined
 }
 

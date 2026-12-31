@@ -1,6 +1,8 @@
 /// The fixed context MLX models are seeded with. MLX has no auto-fit, so the
 /// empty llamacpp default below would leave the window to the mlx server.
 export const MLX_DEFAULT_CTX_LEN = 8192
+/// Fallback context window seeded for Splash models when the server does not report one.
+export const SPLASH_DEFAULT_CTX_LEN = 32768
 
 export const modelSettings = {
   ctx_len: {

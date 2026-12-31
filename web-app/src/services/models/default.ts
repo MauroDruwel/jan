@@ -351,10 +351,12 @@ export class DefaultModelsService implements ModelsService {
   async abortDownload(id: string): Promise<void> {
     const llamacppEngine = this.getEngine('llamacpp')
     const mlxEngine = this.getEngine('mlx')
+    const splashEngine = this.getEngine('splash')
     try {
       await Promise.allSettled([
         llamacppEngine?.abortImport(id),
         mlxEngine?.abortImport(id),
+        splashEngine?.abortImport(id),
       ].filter(Boolean))
     } finally {
       events.emit(DownloadEvent.onFileDownloadStopped, {
@@ -367,12 +369,15 @@ export class DefaultModelsService implements ModelsService {
   async pauseDownload(id: string): Promise<void> {
     const llamacppEngine = this.getEngine('llamacpp')
     const mlxEngine = this.getEngine('mlx')
+    const splashEngine = this.getEngine('splash')
     // No stopped event here: the backend cancel surfaces via the import path,
     // and the UI keeps the entry visible as paused for resume.
     await Promise.allSettled(
-      [llamacppEngine?.pauseImport(id), mlxEngine?.pauseImport(id)].filter(
-        Boolean
-      )
+      [
+        llamacppEngine?.pauseImport(id),
+        mlxEngine?.pauseImport(id),
+        splashEngine?.pauseImport(id),
+      ].filter(Boolean)
     )
   }
 
@@ -400,6 +405,11 @@ export class DefaultModelsService implements ModelsService {
     const mlxModels = await this.getActiveModels('mlx')
     if (mlxModels)
       await Promise.all(mlxModels.map((model) => this.stopModel(model, 'mlx')))
+    const splashModels = await this.getActiveModels('splash')
+    if (splashModels)
+      await Promise.all(
+        splashModels.map((model) => this.stopModel(model, 'splash'))
+      )
   }
 
   async startModel(

@@ -5,6 +5,7 @@ import {
   samplerKeysForProvider,
   SAMPLER_DEFAULT_KEYS,
   MLX_SAMPLER_KEYS,
+  SPLASH_SAMPLER_KEYS,
 } from '../predefinedParams'
 
 describe('predefinedParams', () => {
@@ -62,6 +63,9 @@ describe('predefinedParams', () => {
       'repeat_penalty',
     ])
     expect(samplerKeysForProvider('mlx')).toBe(MLX_SAMPLER_KEYS)
+    expect(samplerKeysForProvider('splash')).toBe(SPLASH_SAMPLER_KEYS)
+    expect(SPLASH_SAMPLER_KEYS).toContain('top_k')
+    expect(SPLASH_SAMPLER_KEYS).toContain('min_p')
     expect(samplerKeysForProvider('llamacpp')).toBe(SAMPLER_DEFAULT_KEYS)
   })
 

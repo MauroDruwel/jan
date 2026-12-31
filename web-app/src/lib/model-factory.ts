@@ -8,6 +8,7 @@
  * Supported Providers:
  * - llamacpp: Local models via llama.cpp (requires running session)
  * - mlx: Local models via MLX-Swift on Apple Silicon (requires running session)
+ * - splash: Local models via Splash on Apple Silicon (requires running server)
  * - anthropic: Claude models via Anthropic API (@ai-sdk/anthropic v2.0)
  * - google/gemini: Gemini models via Google Generative AI API (@ai-sdk/google v2.0)
  * - openai: OpenAI models via OpenAI API (@ai-sdk/openai)
@@ -80,7 +81,10 @@ import {
 } from '@/lib/providerCaps'
 import { engineFailure } from '@/lib/engineError'
 import { extensionProviderFetch } from '@/lib/extensions/providers'
-import { getMlxExtension } from '@/lib/llamacppRouterProps'
+import {
+  getMlxExtension,
+  getSplashExtension,
+} from '@/lib/llamacppRouterProps'
 import { i18n } from '@/i18n/react-i18next-compat'
 import { useAppState } from '@/hooks/useAppState'
 import { useGeneralSetting } from '@/hooks/useGeneralSetting'
@@ -971,6 +975,9 @@ export class ModelFactory {
       case 'mlx':
         return this.createMlxModel(modelId, provider, parameters)
 
+      case 'splash':
+        return this.createSplashModel(modelId, provider, parameters)
+
       case 'anthropic':
         return this.createAnthropicModel(modelId, provider, parameters)
 
@@ -1171,6 +1178,87 @@ export class ModelFactory {
 
     return wrapLanguageModel({
       model: model,
+      middleware: extractReasoningMiddleware({
+        tagName: getReasoningTagName(modelId),
+        separator: '\n',
+      }),
+    })
+  }
+
+  /**
+   * Create a Splash model targeting the user's running Splash server via
+   * the endpoint configured on the Splash built-in extension.
+   */
+  private static async createSplashModel(
+    modelId: string,
+    provider?: ProviderObject,
+    parameters: Record<string, unknown> = {}
+  ): Promise<LanguageModel> {
+    if (provider) {
+      try {
+        const { useServiceStore } = await import('@/hooks/useServiceHub')
+        const serviceHub = useServiceStore.getState().serviceHub
+        if (serviceHub) {
+          await serviceHub.models().startModel(provider, modelId)
+        }
+      } catch (error) {
+        console.error('Failed to start Splash model:', error)
+        throw engineFailure('model-errors:startModelFailed', error)
+      }
+    }
+
+    const splash = getSplashExtension()
+    const endpoint = splash?.getEndpoint()
+    const sessionInfo = (await splash?.findSession(modelId)) ?? null
+    if (!sessionInfo) {
+      throw new Error(`No running Splash session found for model: ${modelId}`)
+    }
+
+    const baseUrl = (
+      endpoint?.baseUrl || `http://127.0.0.1:${sessionInfo.port}/v1`
+    ).replace(/\/+$/, '')
+    const apiKey = endpoint?.apiKey || sessionInfo.api_key || ''
+
+    // stripUnsupportedSamplers already dropped unsupported capabilities; here
+    // we translate Jan's repeat_penalty to Splash's repetition_penalty and drop
+    // llama.cpp-only keys that share the `repetition` capability.
+    const splashParams: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(parameters)) {
+      if (v === undefined || k === 'repeat_penalty' || k === 'repeat_last_n') continue
+      splashParams[k] = v
+    }
+    if (
+      splashParams.repetition_penalty === undefined &&
+      parameters.repeat_penalty !== undefined
+    ) {
+      splashParams.repetition_penalty = parameters.repeat_penalty
+    }
+
+    let customFetch = createCustomFetch(
+      loopbackFetch,
+      splashParams,
+      false,
+      undefined,
+      true
+    )
+    if (shouldStripReasoningFromContext()) {
+      customFetch = withAssistantReasoningStripped(customFetch)
+    }
+
+    const model = new OpenAICompatibleChatLanguageModel(modelId, {
+      provider: 'splash',
+      headers: () => ({
+        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+        Origin: 'tauri://localhost',
+      }),
+      url: ({ path }) => new URL(`${baseUrl}${path}`).toString(),
+      includeUsage: true,
+      fetch: customFetch,
+      metadataExtractor: providerMetadataExtractor,
+    })
+
+    return wrapLanguageModel({
+      model,
       middleware: extractReasoningMiddleware({
         tagName: getReasoningTagName(modelId),
         separator: '\n',

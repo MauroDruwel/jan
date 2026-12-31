@@ -419,11 +419,25 @@ export const MLX_SAMPLER_KEYS = [
   'repeat_penalty',
 ] as const
 
+// Splash supports these documented samplers; repeat_penalty is mapped to
+// repetition_penalty on the wire (see extensions/splash-extension/src/client.ts).
+export const SPLASH_SAMPLER_KEYS = [
+  'temperature',
+  'top_p',
+  'top_k',
+  'min_p',
+  'presence_penalty',
+  'frequency_penalty',
+  'repeat_penalty',
+] as const
+
 /** Sampler keys a provider actually honors. */
 export function samplerKeysForProvider(
   providerId: string
 ): readonly string[] {
-  return providerId === 'mlx' ? MLX_SAMPLER_KEYS : SAMPLER_DEFAULT_KEYS
+  if (providerId === 'mlx') return MLX_SAMPLER_KEYS
+  if (providerId === 'splash') return SPLASH_SAMPLER_KEYS
+  return SAMPLER_DEFAULT_KEYS
 }
 
 /**

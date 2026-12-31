@@ -135,6 +135,8 @@ export function getProviderLogo(provider: string) {
       return '/images/model-provider/llamacpp.svg'
     case 'mlx':
       return '/images/model-provider/mlx.png'
+    case 'splash':
+      return '/images/model-provider/splash.svg'
     case 'anthropic':
       return '/images/model-provider/anthropic.svg'
     case 'huggingface':
@@ -181,6 +183,8 @@ export const getProviderTitle = (
       return 'Llama.cpp'
     case 'mlx':
       return 'MLX'
+    case 'splash':
+      return 'Splash'
     case 'openai':
       return 'OpenAI'
     case 'openrouter':

@@ -285,7 +285,9 @@ export function ModelSettingFields({ model, provider }: ModelSettingProps) {
               onChange={handleTemplateKwargsChange}
             />
           )}
-          {(provider.provider === 'llamacpp' || provider.provider === 'mlx') &&
+          {(provider.provider === 'llamacpp' ||
+            provider.provider === 'mlx' ||
+            provider.provider === 'splash') &&
             model.embedding !== true && (
               <SamplerDefaults
                 model={model}
@@ -333,8 +335,8 @@ export function ModelSettingFields({ model, provider }: ModelSettingProps) {
             return acc
           }, [])
           .filter(([key]) => {
-            // MLX models only support context size setting
-            if (provider.provider === 'mlx') {
+            // MLX and Splash models only expose context size here.
+            if (provider.provider === 'mlx' || provider.provider === 'splash') {
               return key === 'ctx_len'
             }
             return true

@@ -210,11 +210,14 @@ export default function ComposerModelPicker({
   const available = providers.filter((p) => p.active).map((p) => ({
     ...p,
     models: p.models.filter((m) => !m.embedding && (
-      p.provider === 'llamacpp' || p.provider === 'mlx' || providerHasRemoteApiKeys(p) ||
+      p.provider === 'llamacpp' ||
+      p.provider === 'mlx' ||
+      p.provider === 'splash' ||
+      providerHasRemoteApiKeys(p) ||
       !predefinedProviders.some((known) => known.provider.includes(p.provider))
     )),
   })).sort((a, b) => {
-    const local = (p: string) => p === 'llamacpp' || p === 'mlx'
+    const local = (p: string) => p === 'llamacpp' || p === 'mlx' || p === 'splash'
     return Number(local(b.provider)) - Number(local(a.provider)) || getProviderTitle(a.provider).localeCompare(getProviderTitle(b.provider))
   })
   const provider = getProviderByName(selectedProvider)

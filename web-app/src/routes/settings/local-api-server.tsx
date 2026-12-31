@@ -82,7 +82,12 @@ function LocalAPIServerContent() {
   const localModels = useMemo(
     () =>
       providers
-        .filter((p) => p.provider === 'llamacpp' || p.provider === 'mlx')
+        .filter(
+          (p) =>
+            p.provider === 'llamacpp' ||
+            p.provider === 'mlx' ||
+            p.provider === 'splash'
+        )
         .flatMap((p) => p.models.map((m) => ({ id: m.id, provider: p.provider }))),
     [providers]
   )

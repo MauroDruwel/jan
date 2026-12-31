@@ -1,0 +1,43 @@
+{
+  "name": "@janhq/splash-extension",
+  "productName": "Splash Inference Engine",
+  "version": "1.0.0",
+  "description": "High-speed local inference on Apple Silicon Macs via Splash (DFlash2 + custom Metal kernels)",
+  "main": "dist/index.js",
+  "jan": {
+    "id": "jan.splash",
+    "displayName": "Splash Inference Engine",
+    "description": "High-speed local inference on Apple Silicon Macs via Splash (DFlash2 + custom Metal kernels)",
+    "publisher": "Jan",
+    "apiVersion": "^1.0.0",
+    "main": "dist/index.js",
+    "permissions": []
+  },
+  "engine": "splash",
+  "author": "Jan <service@jan.ai>",
+  "license": "Apache-2.0",
+  "scripts": {
+    "build": "rolldown -c rolldown.config.mjs",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0",
+    "rolldown": "1.0.0-beta.1",
+    "typescript": "5.9.2",
+    "vitest": "3.2.7"
+  },
+  "dependencies": {
+    "@janhq/core": "workspace:*"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "files": [
+    "dist/*",
+    "package.json"
+  ],
+  "installConfig": {
+    "hoistingLimits": "workspaces"
+  },
+  "packageManager": "yarn@4.5.3"
+}

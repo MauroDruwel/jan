@@ -18,6 +18,9 @@ describe('getProviderLogo', () => {
     expect(getProviderLogo('llamacpp')).toBe(
       '/images/model-provider/llamacpp.svg'
     )
+    expect(getProviderLogo('splash')).toBe(
+      '/images/model-provider/splash.svg'
+    )
     expect(getProviderLogo('anthropic')).toBe(
       '/images/model-provider/anthropic.svg'
     )
@@ -35,6 +38,7 @@ describe('getProviderLogo', () => {
 describe('getProviderTitle', () => {
   it('returns formatted titles for special providers', () => {
     expect(getProviderTitle('llamacpp')).toBe('Llama.cpp')
+    expect(getProviderTitle('splash')).toBe('Splash')
     expect(getProviderTitle('openai')).toBe('OpenAI')
     expect(getProviderTitle('openrouter')).toBe('OpenRouter')
     expect(getProviderTitle('gemini')).toBe('Gemini')

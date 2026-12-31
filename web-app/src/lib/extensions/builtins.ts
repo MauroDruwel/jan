@@ -3,6 +3,7 @@ import * as assistant from '../../../../extensions/assistant-extension/package.j
 import * as download from '../../../../extensions/download-extension/package.json'
 import * as llamacpp from '../../../../extensions/llamacpp-extension/package.json'
 import * as mlx from '../../../../extensions/mlx-extension/package.json'
+import * as splash from '../../../../extensions/splash-extension/package.json'
 import * as vectorDb from '../../../../extensions/vector-db-extension/package.json'
 import * as rag from '../../../../extensions/rag-extension/package.json'
 
@@ -91,10 +92,20 @@ export const HOST_BUILTINS: BuiltinExtension[] = [
 // on macOS. IS_MACOS is a build-time constant, so this import() is dead-code
 // eliminated on other platforms and never enters the bundle graph.
 if (IS_MACOS) {
-  HOST_BUILTINS.push({
-    manifest: manifestOf({ name: mlx.name, version: mlx.version, jan: mlx.jan }),
-    load: () => import('@janhq/mlx-extension'),
-  })
+  HOST_BUILTINS.push(
+    {
+      manifest: manifestOf({ name: mlx.name, version: mlx.version, jan: mlx.jan }),
+      load: () => import('@janhq/mlx-extension'),
+    },
+    {
+      manifest: manifestOf({
+        name: splash.name,
+        version: splash.version,
+        jan: splash.jan,
+      }),
+      load: () => import('@janhq/splash-extension'),
+    }
+  )
 }
 
 export function getHostBuiltins(

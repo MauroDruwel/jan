@@ -1,0 +1,299 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { AppEvent, DownloadEvent, ServiceKeys, events, fs } from '@janhq/core'
+import SplashExtension, { activate } from './index'
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+function sseResponse(frames: string[]): Response {
+  const encoder = new TextEncoder()
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const frame of frames) {
+        controller.enqueue(encoder.encode(frame))
+      }
+      controller.close()
+    },
+  })
+  return new Response(stream, {
+    status: 200,
+    headers: { 'Content-Type': 'text/event-stream' },
+  })
+}
+
+describe('SplashExtension', () => {
+  const downloadFiles = vi.fn(async () => undefined)
+  const cancelDownload = vi.fn(async () => undefined)
+  const pauseDownload = vi.fn(async () => undefined)
+  const loopbackFetch = vi.fn<typeof fetch>()
+
+  const services = {
+    get: vi.fn((key: { id: string }) =>
+      key.id === ServiceKeys.Downloads.id
+        ? { downloadFiles, cancelDownload, pauseDownload }
+        : undefined
+    ),
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    vi.mocked(fs.existsSync).mockResolvedValue(false)
+    vi.mocked(fs.readdirSync).mockResolvedValue([])
+    vi.mocked(fs.fileStat).mockResolvedValue({ isDirectory: false, size: 1234 } as never)
+  })
+
+  it('registers engine and provides ServiceKeys.Splash on activate', async () => {
+    const register = vi.fn(() => ({ dispose: vi.fn() }))
+    const provide = vi.fn(() => ({ dispose: vi.fn() }))
+    const ctx = {
+      internal: { services: { get: services.get, provide }, engines: { register }, loopbackFetch },
+      subscriptions: { add: vi.fn() },
+      log: { error: vi.fn(), info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+    } as never
+
+    await activate(ctx)
+
+    expect(register).toHaveBeenCalledTimes(1)
+    expect(provide).toHaveBeenCalledWith(ServiceKeys.Splash, expect.any(Object))
+  })
+
+  it('updates endpoint settings and propagates them to getEndpoint()', async () => {
+    const engine = new SplashExtension(services, loopbackFetch)
+    await engine.start()
+
+    await engine.updateSettings([
+      { key: 'base_url', controllerProps: { value: 'http://127.0.0.1:9123' } },
+      { key: 'api_key', controllerProps: { value: 'secret-key' } },
+      { key: 'ctx_len', controllerProps: { value: 65536 } },
+    ])
+
+    expect(engine.getEndpoint()).toEqual({
+      baseUrl: 'http://127.0.0.1:9123/v1',
+      apiKey: 'secret-key',
+    })
+  })
+
+  it('lists and merges managed models with live /v1/models', async () => {
+    vi.mocked(fs.existsSync).mockImplementation(async (p) =>
+      p === '/jan/splash/models' || p === '/jan/splash/models/qwen/model.yml'
+    )
+    vi.mocked(fs.readdirSync).mockResolvedValue(['/jan/splash/models/qwen'])
+    vi.mocked(fs.fileStat).mockResolvedValue({ isDirectory: true, size: 42 } as never)
+    vi.mocked(fs.readYaml).mockResolvedValue({
+      model_path: 'splash/models/qwen/model.gguf',
+      name: 'Qwen Managed',
+      size_bytes: 999,
+      capabilities: ['tools'],
+    })
+    loopbackFetch.mockResolvedValueOnce(
+      jsonResponse({
+        data: [
+          { id: 'qwen', context_length: 65536, input_modalities: ['text', 'image'] },
+          { id: 'live-only', input_modalities: ['text'] },
+        ],
+      })
+    )
+
+    const engine = new SplashExtension(services, loopbackFetch)
+    await engine.start()
+    const models = await engine.list()
+
+    expect(models).toEqual([
+      expect.objectContaining({
+        id: 'qwen',
+        name: 'Qwen Managed',
+        sizeBytes: 999,
+        capabilities: ['tools', 'vision'],
+      }),
+      expect.objectContaining({
+        id: 'live-only',
+        name: 'live-only',
+        capabilities: ['tools'],
+      }),
+    ])
+  })
+
+  it('handles load success, auto_unload, model mismatch, and engine_exit_overdue', async () => {
+    const engine = new SplashExtension(services, loopbackFetch)
+    await engine.start()
+
+    loopbackFetch.mockResolvedValueOnce(
+      jsonResponse({ data: [{ id: 'model-a', context_length: 16384 }] })
+    )
+    const session = await engine.load('model-a')
+    expect(session.model_id).toBe('model-a')
+    expect(await engine.getLoadedModels()).toEqual(['model-a'])
+    expect(await engine.getModelProps('model-a')).toEqual({
+      nCtx: 16384,
+      modelAlias: 'model-a',
+    })
+
+    // Mismatch error names served model and switch command.
+    loopbackFetch.mockResolvedValueOnce(
+      jsonResponse({ data: [{ id: 'model-a' }] })
+    )
+    await expect(engine.load('model-b')).rejects.toThrow(/serving \[model-a\]/)
+
+    // Unreachable + 503 engine_exit_overdue surfaces actionable status.
+    loopbackFetch
+      .mockRejectedValueOnce(new Error('ECONNREFUSED'))
+      .mockResolvedValueOnce(jsonResponse({ status: 'engine_exit_overdue' }, 503))
+    await expect(engine.load('model-c')).rejects.toThrow(/still exiting/i)
+
+    // Loading a new model with auto_unload=true detaches the old session.
+    loopbackFetch.mockResolvedValueOnce(
+      jsonResponse({ data: [{ id: 'model-d' }] })
+    )
+    await engine.load('model-d')
+    expect(await engine.getLoadedModels()).toEqual(['model-d'])
+
+    expect(await engine.unload('model-d')).toEqual({ success: true })
+    expect(await engine.unload('model-d')).toMatchObject({ success: false })
+  })
+
+  it('streams SSE tool-call deltas across CRLF chunks and flushes trailing line', async () => {
+    const engine = new SplashExtension(services, loopbackFetch)
+    await engine.start()
+    await engine.updateSettings([
+      { key: 'api_key', controllerProps: { value: 'tok' } },
+    ])
+
+    loopbackFetch.mockResolvedValueOnce(
+      sseResponse([
+        ': keep-alive\r\n\r\n',
+        'data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"ping","arguments":""}}]}}]}\r\n',
+        'data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"x\\":1}"}}]}}]}\r\n',
+        'data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}',
+      ])
+    )
+
+    const iterable = (await engine.chat({
+      model: 'm',
+      stream: true,
+      messages: [{ role: 'user', content: 'hi' }],
+      repeat_penalty: 1.2,
+    })) as AsyncIterable<{ choices: Array<{ finish_reason?: string | null }> }>
+
+    const chunks = []
+    for await (const c of iterable) chunks.push(c)
+
+    expect(chunks).toHaveLength(3)
+    expect(chunks[2].choices[0].finish_reason).toBe('tool_calls')
+    const [url, init] = loopbackFetch.mock.calls[0]
+    expect(url).toBe('http://127.0.0.1:8000/v1/chat/completions')
+    expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tok')
+    const sent = JSON.parse(String(init?.body))
+    expect(sent.repetition_penalty).toBe(1.2)
+    expect('repeat_penalty' in sent).toBe(false)
+  })
+
+  it('imports GGUF via HTTPS, emits completion events, and supports abort/pause', async () => {
+    const engine = new SplashExtension(services, loopbackFetch)
+    await engine.start()
+
+    await engine.import('qwen-gguf', {
+      modelPath: 'https://huggingface.co/unsloth/Qwen/resolve/main/model.gguf',
+      modelSize: 500,
+    })
+
+    expect(downloadFiles).toHaveBeenCalledTimes(1)
+    expect(fs.writeYaml).toHaveBeenCalledWith(
+      '/jan/splash/models/qwen-gguf/model.yml',
+      expect.objectContaining({
+        model_path: 'splash/models/qwen-gguf/model.gguf',
+        format: 'gguf',
+        imported: false,
+      })
+    )
+    expect(events.emit).toHaveBeenCalledWith(
+      AppEvent.onModelImported,
+      expect.objectContaining({ modelId: 'qwen-gguf' })
+    )
+    expect(events.emit).toHaveBeenCalledWith(
+      DownloadEvent.onFileDownloadAndVerificationSuccess,
+      expect.objectContaining({ modelId: 'qwen-gguf' })
+    )
+
+    await engine.pauseImport('qwen-gguf')
+    expect(pauseDownload).toHaveBeenCalledWith('splash/qwen-gguf')
+    await engine.abortImport('qwen-gguf')
+    expect(cancelDownload).toHaveBeenCalledWith('splash/qwen-gguf')
+  })
+
+  it('imports local folder without copying and never deletes external weights', async () => {
+    let imported = false
+    vi.mocked(fs.existsSync).mockImplementation(async (p) =>
+      p === '/Users/me/qwen-mlx' ||
+      p === '/Users/me/qwen-mlx/config.json' ||
+      (imported && p === '/jan/splash/models/qwen-mlx/model.yml')
+    )
+    vi.mocked(fs.fileStat).mockResolvedValue({ isDirectory: true, size: 777 } as never)
+    vi.mocked(fs.readFileSync).mockResolvedValue(
+      JSON.stringify({ architectures: ['Qwen3VLForConditionalGeneration'] })
+    )
+
+    const engine = new SplashExtension(services, loopbackFetch)
+    await engine.start()
+    await engine.import('qwen-mlx', { modelPath: '/Users/me/qwen-mlx' })
+    imported = true
+
+    expect(fs.writeYaml).toHaveBeenCalledWith(
+      '/jan/splash/models/qwen-mlx/model.yml',
+      expect.objectContaining({
+        model_path: '/Users/me/qwen-mlx',
+        imported: true,
+        capabilities: expect.arrayContaining(['tools', 'vision']),
+      })
+    )
+
+    vi.mocked(fs.readYaml).mockResolvedValue({
+      model_path: '/Users/me/qwen-mlx',
+      imported: true,
+    })
+    await engine.delete('qwen-mlx')
+    expect(fs.rm).toHaveBeenCalledTimes(1)
+    expect(fs.rm).toHaveBeenCalledWith('/jan/splash/models/qwen-mlx')
+  })
+
+  it('renames both display name and model id while rewriting managed paths', async () => {
+    vi.mocked(fs.existsSync).mockImplementation(async (p) =>
+      p === '/jan/splash/models/old-id/model.yml'
+    )
+    vi.mocked(fs.readYaml).mockResolvedValue({
+      model_path: 'splash/models/old-id/model.gguf',
+      mmproj_path: 'splash/models/old-id/mmproj.gguf',
+      name: 'Old Name',
+    })
+
+    const engine = new SplashExtension(services, loopbackFetch)
+    await engine.start()
+
+    // Display name update stays in place.
+    await engine.update('old-id', { name: 'New Display' })
+    expect(fs.mv).not.toHaveBeenCalled()
+    expect(fs.writeYaml).toHaveBeenCalledWith(
+      '/jan/splash/models/old-id/model.yml',
+      expect.objectContaining({ name: 'New Display' })
+    )
+
+    // ID rename moves directory and rewrites managed relative paths.
+    await engine.update('old-id', { id: 'new-id', name: 'New Name' })
+    expect(fs.mv).toHaveBeenCalledWith(
+      '/jan/splash/models/old-id',
+      '/jan/splash/models/new-id'
+    )
+    expect(fs.writeYaml).toHaveBeenCalledWith(
+      '/jan/splash/models/new-id/model.yml',
+      expect.objectContaining({
+        model_path: 'splash/models/new-id/model.gguf',
+        mmproj_path: 'splash/models/new-id/mmproj.gguf',
+        name: 'New Name',
+      })
+    )
+  })
+})

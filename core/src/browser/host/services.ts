@@ -104,11 +104,19 @@ export interface MlxService extends LocalEngineService {
   findSession(modelId: string): Promise<SessionInfo | null>
 }
 
+export interface SplashService extends LocalEngineService {
+  /** The active Splash session for a model, or null when it is not loaded. */
+  findSession(modelId: string): Promise<SessionInfo | null>
+  /** Normalized OpenAI-compatible base URL (ending in `/v1`) and optional API key. */
+  getEndpoint(): { baseUrl: string; apiKey: string }
+}
+
 export const ServiceKeys = {
   Assistants: new ServiceKey<AssistantService>('assistants'),
   Downloads: new ServiceKey<DownloadService>('downloads'),
   Llamacpp: new ServiceKey<LlamacppService>('llamacpp'),
   Mlx: new ServiceKey<MlxService>('mlx'),
+  Splash: new ServiceKey<SplashService>('splash'),
   VectorDB: new ServiceKey<VectorDBService>('vector-db'),
   RAG: new ServiceKey<RAGIngestService>('rag'),
 }

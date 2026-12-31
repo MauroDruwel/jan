@@ -10,6 +10,7 @@ import {
   getLlamacppExtension,
   getLocalPropsExtension,
   getMlxExtension,
+  getSplashExtension,
 } from '../llamacppRouterProps'
 
 const engine = () => ({
@@ -27,17 +28,22 @@ describe('local engine lookups', () => {
     h.services = registry
     const llama = { ...engine(), getDevices: vi.fn(), reconcileEngineDevices: vi.fn() }
     const mlx = engine()
+    const splash = { ...engine(), findSession: vi.fn(), getEndpoint: vi.fn() }
     registry.provide(ServiceKeys.Llamacpp, llama)
     registry.provide(ServiceKeys.Mlx, mlx)
+    registry.provide(ServiceKeys.Splash, splash)
     expect(getLlamacppExtension()).toBe(llama)
     expect(getMlxExtension()).toBe(mlx)
+    expect(getSplashExtension()).toBe(splash)
     expect(getLocalPropsExtension('llamacpp')).toBe(llama)
     expect(getLocalPropsExtension('mlx')).toBe(mlx)
+    expect(getLocalPropsExtension('splash')).toBe(splash)
   })
 
   it('has nothing for an engine that is not running or a remote provider', () => {
     expect(getLlamacppExtension()).toBeUndefined()
     expect(getLocalPropsExtension('mlx')).toBeUndefined()
+    expect(getLocalPropsExtension('splash')).toBeUndefined()
     expect(getLocalPropsExtension('openai')).toBeUndefined()
     expect(getLocalPropsExtension(undefined)).toBeUndefined()
   })

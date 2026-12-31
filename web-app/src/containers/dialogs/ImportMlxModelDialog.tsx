@@ -33,10 +33,18 @@ export const ImportMlxModelDialog = ({
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
   const [modelName, setModelName] = useState('')
 
-  const handleFileSelect = async () => {
+  const isSplash = provider.provider === 'splash'
+  const engineId = isSplash ? 'splash' : 'mlx'
+  const engineLabel = isSplash ? 'Splash' : 'MLX'
+  const modelDirPrefix = isSplash ? 'splash/models' : 'mlx/models'
+
+  const handleFileSelect = async (pickDirectory = true) => {
     const result = await serviceHub.dialog().open({
       multiple: false,
-      directory: true,
+      directory: pickDirectory,
+      ...(pickDirectory
+        ? {}
+        : { filters: [{ name: 'GGUF Model', extensions: ['gguf'] }] }),
     })
 
     if (result && typeof result === 'string') {
@@ -44,7 +52,8 @@ export const ImportMlxModelDialog = ({
 
       // Extract model name from path
       const pathParts = result.split(/[\\/]/)
-      const nameFromPath = pathParts[pathParts.length - 1] || 'mlx-model'
+      const rawName = pathParts[pathParts.length - 1] || `${engineId}-model`
+      const nameFromPath = rawName.replace(/\.gguf$/i, '')
       const sanitizedName = nameFromPath
         .replace(/\s/g, '-')
         //eslint-disable-next-line
@@ -89,9 +98,9 @@ export const ImportMlxModelDialog = ({
       console.log('[MLX Import] Starting import:', { modelName, selectedPath })
 
       // Get the MLX engine and call its import method
-      const engine = EngineManager.instance().get('mlx')
+      const engine = EngineManager.instance().get(engineId)
       if (!engine) {
-        throw new Error('MLX engine not found')
+        throw new Error(`${engineLabel} engine not found`)
       }
 
       console.log('[MLX Import] Calling engine.import()...')
@@ -148,12 +157,12 @@ export const ImportMlxModelDialog = ({
       >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            Import MLX Model
+            Import {engineLabel} Model
           </DialogTitle>
           <DialogDescription>
-            Import a local MLX model folder for use with MLX. MLX models are
-            typically downloaded from HuggingFace and contain safetensors files
-            along with config and tokenizer files.
+            {isSplash
+              ? 'Import a local GGUF file or MLX safetensors folder for use with Splash. Weights stay in place and are not copied.'
+              : 'Import a local MLX model folder for use with MLX. MLX models are typically downloaded from HuggingFace and contain safetensors files along with config and tokenizer files.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -198,7 +207,7 @@ export const ImportMlxModelDialog = ({
                   <Button
                     variant="secondary"
                     size="sm"
-                    onClick={handleFileSelect}
+                    onClick={() => handleFileSelect(true)}
                     disabled={importing}
                   >
                     Change
@@ -206,15 +215,28 @@ export const ImportMlxModelDialog = ({
                 </div>
               </div>
             ) : (
-              <Button
-                type="button"
-                variant="link"
-                onClick={handleFileSelect}
-                disabled={importing}
-                className="w-full h-12 border border-dashed text-muted-foreground"
-              >
-                Select Model Folder
-              </Button>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="link"
+                  onClick={() => handleFileSelect(true)}
+                  disabled={importing}
+                  className="flex-1 h-12 border border-dashed text-muted-foreground"
+                >
+                  Select Model Folder
+                </Button>
+                {isSplash && (
+                  <Button
+                    type="button"
+                    variant="link"
+                    onClick={() => handleFileSelect(false)}
+                    disabled={importing}
+                    className="flex-1 h-12 border border-dashed text-muted-foreground"
+                  >
+                    Select GGUF File
+                  </Button>
+                )}
+              </div>
             )}
           </div>
 
@@ -227,7 +249,7 @@ export const ImportMlxModelDialog = ({
                 </span>
               </div>
               <p className="text-sm font-mono mt-1">
-                mlx/models/{modelName}/
+                {modelDirPrefix}/{modelName}/
               </p>
             </div>
           )}

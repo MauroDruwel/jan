@@ -22,7 +22,9 @@ export function coworkLocalModel(
   if (
     !provider ||
     provider.active === false ||
-    (provider.provider !== 'llamacpp' && provider.provider !== 'mlx')
+    (provider.provider !== 'llamacpp' &&
+      provider.provider !== 'mlx' &&
+      provider.provider !== 'splash')
   )
     return undefined
   return provider.models.find((model) => model.id === modelId)

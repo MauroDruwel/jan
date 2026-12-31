@@ -17,6 +17,7 @@ describe('providerHasContextSetting', () => {
   it('is true only for local engines that own a ctx_len setting', () => {
     expect(providerHasContextSetting('llamacpp')).toBe(true)
     expect(providerHasContextSetting('mlx')).toBe(true)
+    expect(providerHasContextSetting('splash')).toBe(true)
     expect(providerHasContextSetting('anthropic')).toBe(false)
     expect(providerHasContextSetting('openai')).toBe(false)
     expect(providerHasContextSetting(undefined)).toBe(false)
