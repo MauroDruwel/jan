@@ -770,6 +770,15 @@ export default class SplashExtension extends AIEngine {
     return `${this.provider}/${clean}`
   }
 
+  // Download events are keyed by modelId in the shared download store, and
+  // Splash shares GGUF quant ids with llama.cpp (and MLX repo ids with the
+  // MLX engine). Namespace the event id so progress, completion, and cancel
+  // state for one engine never collide with another engine's same-id model.
+  // AppEvent.onModelImported keeps the bare modelId: it identifies the model.
+  private downloadEventId(modelId: string): string {
+    return `${this.provider}/${modelId}`
+  }
+
   override async import(modelId: string, opts: ImportOptions): Promise<void> {
     if (!isValidModelId(modelId)) {
       throw new Error(
@@ -889,7 +898,7 @@ export default class SplashExtension extends AIEngine {
         this.taskId(modelId),
         (transferred, total) => {
           events.emit(DownloadEvent.onFileDownloadUpdate, {
-            modelId,
+            modelId: this.downloadEventId(modelId),
             percent: total > 0 ? transferred / total : 0,
             size: { transferred, total },
             downloadType: 'Model',
@@ -900,13 +909,13 @@ export default class SplashExtension extends AIEngine {
       const message = error instanceof Error ? error.message : String(error)
       if (message.includes('cancelled') || message.includes('aborted')) {
         events.emit(DownloadEvent.onFileDownloadStopped, {
-          modelId,
+          modelId: this.downloadEventId(modelId),
           downloadType: 'Model',
         })
         return
       }
       events.emit(DownloadEvent.onFileDownloadError, {
-        modelId,
+        modelId: this.downloadEventId(modelId),
         downloadType: 'Model',
         error: message,
       })
@@ -938,7 +947,7 @@ export default class SplashExtension extends AIEngine {
       capabilities,
     })
     events.emit(DownloadEvent.onFileDownloadAndVerificationSuccess, {
-      modelId,
+      modelId: this.downloadEventId(modelId),
       downloadType: 'Model',
     })
   }

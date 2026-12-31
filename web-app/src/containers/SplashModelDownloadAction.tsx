@@ -24,6 +24,10 @@ type Props = {
  * GGUF variants download the selected quant (+ mmproj/spec sidecars);
  * MLX catalog models download the repo files, mirroring MlxModelDownloadAction.
  * The Splash engine owns storage under splash/models/<id>/ via engine.import.
+ *
+ * Download state is keyed `splash/<modelId>` everywhere (local set, progress
+ * store, engine events): Splash shares GGUF quant ids with llama.cpp and MLX
+ * repo ids with the MLX engine, so a bare id would collide across engines.
  */
 export const SplashModelDownloadAction = memo(({ model, variant }: Props) => {
   const serviceHub = useServiceHub()
@@ -32,13 +36,22 @@ export const SplashModelDownloadAction = memo(({ model, variant }: Props) => {
   const huggingfaceToken = useGeneralSetting((s) => s.huggingfaceToken)
   const { downloads, localDownloadingModels, addLocalDownloadingModel, removeLocalDownloadingModel } =
     useDownloadStore()
-  const [isDownloaded, setDownloaded] = useState(false)
+  // Subscribe to the Splash provider's model list so downloaded detection
+  // reacts to provider refreshes (initial load, import, delete) instead of
+  // reading a one-shot snapshot at mount.
+  const splashModels = useModelProvider(
+    (s) => s.getProviderByName('splash')?.models
+  )
+  // Set on this engine's completion event, cleared once the provider list
+  // confirms the model, so a later delete is reflected again.
+  const [justDownloaded, setJustDownloaded] = useState(false)
 
+  // An MLX catalog model downloads its repo files even when the hub row
+  // passes a quant variant (mixed repos); the variant path is GGUF-only.
+  const effectiveVariant = model.is_mlx ? undefined : variant
   const modelName = model.model_name.split('/').pop() ?? model.model_name
-  const modelId = variant?.model_id ?? sanitizeModelId(modelName)
-  // Namespace the download-store key so a Splash download of the same quant
-  // does not collide with the llama.cpp download state for that model_id.
-  const downloadKey = `splash:${modelId}`
+  const modelId = effectiveVariant?.model_id ?? sanitizeModelId(modelName)
+  const downloadKey = `splash/${modelId}`
 
   const downloadProcesses = useMemo(
     () =>
@@ -50,39 +63,31 @@ export const SplashModelDownloadAction = memo(({ model, variant }: Props) => {
   )
   const isDownloading =
     localDownloadingModels.has(downloadKey) ||
-    downloadProcesses.some((e) => e.id === modelId)
+    downloadProcesses.some((e) => e.id === downloadKey)
   const downloadProgress =
-    downloadProcesses.find((e) => e.id === modelId)?.progress || 0
+    downloadProcesses.find((e) => e.id === downloadKey)?.progress || 0
 
-  const downloadedModelId = useMemo(() => {
-    const provider = useModelProvider.getState().getProviderByName('splash')
-    return (
-      provider?.models.find(
-        (m: { id: string }) =>
-          m.id === modelId || m.id === `${model.developer}/${sanitizeModelId(modelId)}`
-      )?.id || modelId
-    )
-  }, [modelId, model.developer])
+  const downloadedModel = splashModels?.find(
+    (m: { id: string }) =>
+      m.id === modelId ||
+      m.id === `${model.developer}/${sanitizeModelId(modelId)}`
+  )
+  const isDownloaded = !!downloadedModel || justDownloaded
+  const downloadedModelId = downloadedModel?.id || modelId
 
   useEffect(() => {
-    const provider = useModelProvider.getState().getProviderByName('splash')
-    setDownloaded(
-      !!provider?.models.some(
-        (m: { id: string }) =>
-          m.id === modelId || m.id === `${model.developer}/${sanitizeModelId(modelId)}`
-      )
-    )
-  }, [modelId, model.developer])
+    if (downloadedModel) setJustDownloaded(false)
+  }, [downloadedModel])
 
   useEffect(() => {
     const onSuccess = (state: { modelId: string }) => {
-      if (state.modelId === modelId) setDownloaded(true)
+      if (state.modelId === downloadKey) setJustDownloaded(true)
     }
     events.on(DownloadEvent.onFileDownloadAndVerificationSuccess, onSuccess)
     return () => {
       events.off(DownloadEvent.onFileDownloadAndVerificationSuccess, onSuccess)
     }
-  }, [modelId])
+  }, [downloadKey])
 
   const handleUseModel = useCallback(() => {
     navigate({
@@ -97,14 +102,14 @@ export const SplashModelDownloadAction = memo(({ model, variant }: Props) => {
     try {
       const engine = EngineManager.instance().get('splash')
       if (!engine) throw new Error('Splash engine not found')
-      if (variant) {
+      if (effectiveVariant) {
         const mmprojPath = (
           model.mmproj_models?.find((e) => e.model_id.toLowerCase() === 'mmproj-f16') ||
           model.mmproj_models?.[0]
         )?.path
-        const specDraft = pickSpecSibling(model.specQuants, variant)
+        const specDraft = pickSpecSibling(model.specQuants, effectiveVariant)
         await engine.import(modelId, {
-          modelPath: variant.path,
+          modelPath: effectiveVariant.path,
           mmprojPath,
           specDraftPath: specDraft?.quant.path,
           specDraftKind: specDraft?.kind,
@@ -114,7 +119,10 @@ export const SplashModelDownloadAction = memo(({ model, variant }: Props) => {
         const repoInfo = await serviceHub
           .models()
           .fetchHuggingFaceRepo(modelPath, huggingfaceToken)
-        const files = repoInfo?.siblings ?? []
+        if (!repoInfo?.siblings) {
+          throw new Error('Failed to fetch repository files')
+        }
+        const files = repoInfo.siblings
         const main = files.find((f) => f.rfilename.toLowerCase().endsWith('.safetensors'))
         if (!main) throw new Error('No safetensors file found in repository')
         await engine.import(modelId, {
@@ -128,14 +136,19 @@ export const SplashModelDownloadAction = memo(({ model, variant }: Props) => {
         })
       }
     } catch (error) {
-      removeLocalDownloadingModel(downloadKey)
       toast.error('Failed to download Splash model', {
         description: error instanceof Error ? error.message : 'Unknown error',
       })
+    } finally {
+      // engine.import resolves only after the download finishes, is
+      // cancelled, or fails, so the local flag never outlives the attempt.
+      // (The global download-event handler also clears it; this covers a
+      // cancel, which resolves without an error.)
+      removeLocalDownloadingModel(downloadKey)
     }
-  }, [addLocalDownloadingModel, downloadKey, model, modelId, modelName, removeLocalDownloadingModel, serviceHub, huggingfaceToken, variant])
+  }, [addLocalDownloadingModel, downloadKey, effectiveVariant, model, modelId, modelName, removeLocalDownloadingModel, serviceHub, huggingfaceToken])
 
-  if (!variant && !model.is_mlx) return null
+  if (!effectiveVariant && !model.is_mlx) return null
   if (isDownloading && !isDownloaded) {
     return (
       <div className="flex items-center gap-2 w-20" title="Splash">

@@ -338,9 +338,11 @@ describe('SplashExtension', () => {
       AppEvent.onModelImported,
       expect.objectContaining({ modelId: 'qwen-gguf' })
     )
+    // Download events carry the provider-namespaced id so they cannot
+    // collide with a llama.cpp download of the same quant id.
     expect(events.emit).toHaveBeenCalledWith(
       DownloadEvent.onFileDownloadAndVerificationSuccess,
-      expect.objectContaining({ modelId: 'qwen-gguf' })
+      expect.objectContaining({ modelId: 'splash/qwen-gguf' })
     )
 
     await engine.pauseImport('qwen-gguf')

@@ -799,12 +799,16 @@ function HubContent() {
                                             }
                                           />
                                         )}
-                                        {IS_MACOS && (
-                                          <SplashModelDownloadAction
-                                            model={filteredModels[virtualItem.index]}
-                                            variant={variant}
-                                          />
-                                        )}
+                                        {IS_MACOS &&
+                                          !filteredModels[virtualItem.index]
+                                            .is_mlx && (
+                                            <SplashModelDownloadAction
+                                              model={
+                                                filteredModels[virtualItem.index]
+                                              }
+                                              variant={variant}
+                                            />
+                                          )}
                                       </div>
                                     }
                                   />
