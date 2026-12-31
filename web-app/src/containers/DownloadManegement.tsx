@@ -171,7 +171,7 @@ export function DownloadManagement() {
     (id: string, name: string) => {
       removeDownload(id)
       removeLocalDownloadingModel(id)
-      if (id.startsWith('llamacpp') || id.startsWith('mlx')) {
+      if (id.startsWith('llamacpp') || id.startsWith('mlx') || id.startsWith('splash')) {
         getExtensionHost().services.get(ServiceKeys.Downloads)?.cancelDownload(id)
       } else {
         serviceHub
@@ -304,6 +304,7 @@ export function DownloadManagement() {
                         <div className="shrink-0 flex items-center space-x-0.5">
                           {!download.id.startsWith('llamacpp') &&
                             !download.id.startsWith('mlx') &&
+                            !download.id.startsWith('splash') &&
                             (download.paused ? (
                               <Button
                                 variant="secondary"

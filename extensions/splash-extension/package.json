@@ -1,0 +1,45 @@
+{
+  "name": "@janhq/splash-extension",
+  "productName": "Splash Inference Engine",
+  "version": "1.0.0",
+  "description": "This extension enables Splash inference on Apple Silicon Macs (M3 or newer, macOS 26.4 or later)",
+  "main": "dist/index.js",
+  "jan": {
+    "id": "jan.splash",
+    "displayName": "Splash Inference Engine",
+    "description": "Splash inference on Apple Silicon: DFlash2 speculative decoding, 2.5-5.4x faster decode than llama.cpp Metal on the same GGUF",
+    "publisher": "Jan",
+    "apiVersion": "^1.0.0",
+    "main": "dist/index.js",
+    "permissions": []
+  },
+  "engine": "splash",
+  "author": "Jan <service@jan.ai>",
+  "license": "Apache-2.0",
+  "scripts": {
+    "build": "rolldown -c rolldown.config.mjs",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "cpx": "1.5.0",
+    "jsdom": "^26.1.0",
+    "rimraf": "3.0.2",
+    "rolldown": "1.0.0-beta.1",
+    "typescript": "5.9.2",
+    "vitest": "3.2.7"
+  },
+  "dependencies": {
+    "@janhq/core": "workspace:*"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "files": [
+    "dist/*",
+    "package.json"
+  ],
+  "installConfig": {
+    "hoistingLimits": "workspaces"
+  },
+  "packageManager": "yarn@4.5.3"
+}

@@ -20,7 +20,9 @@ export default defineConfig({
       './extensions/llamacpp-extension',
       // mlx depends on @janhq/tauri-plugin-mlx-api, which only resolves on
       // macOS; skip its project elsewhere to avoid a resolve failure.
-      ...(process.platform === 'darwin' ? ['./extensions/mlx-extension'] : []),
+      ...(process.platform === 'darwin'
+        ? ['./extensions/mlx-extension', './extensions/splash-extension']
+        : []),
       './extensions/rag-extension',
       './extensions/vector-db-extension',
       // Repo-wide guards over every extension. Inline rather than inside one

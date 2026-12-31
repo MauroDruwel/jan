@@ -18,6 +18,11 @@ declare module '@janhq/mlx-extension' {
     ctx: import('@janhq/core').InternalExtensionContext
   ): Promise<void>
 }
+declare module '@janhq/splash-extension' {
+  export function activate(
+    ctx: import('@janhq/core').InternalExtensionContext
+  ): Promise<void>
+}
 declare module '@janhq/rag-extension' {
   export function activate(
     ctx: import('@janhq/core').InternalExtensionContext

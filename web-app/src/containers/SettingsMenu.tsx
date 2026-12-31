@@ -92,7 +92,7 @@ const SettingsMenu = () => {
 
   const activeProviders = providers.filter((provider) => {
     if (!provider.active) return false
-    if (!IS_MACOS && provider.provider === 'mlx') return false
+    if (!IS_MACOS && (provider.provider === 'mlx' || provider.provider === 'splash')) return false
     return true
   })
 
@@ -105,7 +105,7 @@ const SettingsMenu = () => {
 
   const hiddenProviders = providers.filter((provider) => {
     if (provider.active) return false
-    if (!IS_MACOS && provider.provider === 'mlx') return false
+    if (!IS_MACOS && (provider.provider === 'mlx' || provider.provider === 'splash')) return false
     return true
   })
 

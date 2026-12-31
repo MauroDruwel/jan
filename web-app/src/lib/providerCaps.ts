@@ -118,6 +118,10 @@ const MLX: ProviderCaps = {
   maybe: new Set(),
 }
 
+// Splash serves an OpenAI-compatible API; Jan only exposes the MLX sampler
+// keys for it (see samplerKeysForProvider), so mirror the MLX caps.
+const SPLASH: ProviderCaps = MLX
+
 /**
  * Custom user-added providers default to permissive — the user explicitly
  * pointed at an OpenAI-compatible endpoint of unknown shape, so showing all
@@ -161,6 +165,7 @@ const BUILTIN_CAPS: Record<string, ProviderCaps> = {
   minimax: MINIMAX,
   llamacpp: LLAMACPP,
   mlx: MLX,
+  splash: SPLASH,
 }
 
 export function resolveProviderCaps(
@@ -197,7 +202,7 @@ export function buildsOwnToolImageRequest(
   )
 }
 
-const LOCAL_PROVIDER_IDS = new Set<string>(['llamacpp', 'mlx'])
+const LOCAL_PROVIDER_IDS = new Set<string>(['llamacpp', 'mlx', 'splash'])
 
 /**
  * Predefined remote providers ship locked base_urls and expose only a fixed

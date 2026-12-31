@@ -3,6 +3,7 @@ import * as assistant from '../../../../extensions/assistant-extension/package.j
 import * as download from '../../../../extensions/download-extension/package.json'
 import * as llamacpp from '../../../../extensions/llamacpp-extension/package.json'
 import * as mlx from '../../../../extensions/mlx-extension/package.json'
+import * as splash from '../../../../extensions/splash-extension/package.json'
 import * as vectorDb from '../../../../extensions/vector-db-extension/package.json'
 import * as rag from '../../../../extensions/rag-extension/package.json'
 
@@ -94,6 +95,16 @@ if (IS_MACOS) {
   HOST_BUILTINS.push({
     manifest: manifestOf({ name: mlx.name, version: mlx.version, jan: mlx.jan }),
     load: () => import('@janhq/mlx-extension'),
+  })
+  // Splash is Apple Silicon only (M3+, macOS 26.4+); same dead-code
+  // elimination as MLX keeps it out of Windows/Linux bundles.
+  HOST_BUILTINS.push({
+    manifest: manifestOf({
+      name: splash.name,
+      version: splash.version,
+      jan: splash.jan,
+    }),
+    load: () => import('@janhq/splash-extension'),
   })
 }
 

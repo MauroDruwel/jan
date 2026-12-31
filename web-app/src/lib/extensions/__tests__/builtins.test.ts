@@ -5,6 +5,7 @@ import assistant from '../../../../../extensions/assistant-extension/package.jso
 import download from '../../../../../extensions/download-extension/package.json'
 import llamacpp from '../../../../../extensions/llamacpp-extension/package.json'
 import mlx from '../../../../../extensions/mlx-extension/package.json'
+import splash from '../../../../../extensions/splash-extension/package.json'
 import rag from '../../../../../extensions/rag-extension/package.json'
 import vectorDb from '../../../../../extensions/vector-db-extension/package.json'
 
@@ -35,6 +36,14 @@ describe('host built-ins', () => {
     expect(validateManifest(mlx, { builtin: true })).toMatchObject({
       ok: true,
       manifest: { id: 'jan.mlx' },
+    })
+  })
+
+  // splash is a host built-in only on macOS; its manifest must still be valid.
+  it('ships a valid manifest for the macOS-only splash built-in', () => {
+    expect(validateManifest(splash, { builtin: true })).toMatchObject({
+      ok: true,
+      manifest: { id: 'jan.splash' },
     })
   })
 

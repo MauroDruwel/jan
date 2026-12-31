@@ -14,6 +14,19 @@ export const getLastUsedModel = (): {
   }
 }
 
+// Local engines in preference order; a Mac with only MLX/Splash models
+// installed should still start one instead of nothing.
+const firstLocalModel = (
+  getProviderByName: (name: string) => ModelProvider | undefined
+): { model: string; provider: ModelProvider } | null => {
+  for (const id of ['llamacpp', 'mlx', 'splash']) {
+    const provider = getProviderByName(id)
+    const model = provider?.models?.find((m) => !m.embedding)
+    if (provider && model) return { model: model.id, provider }
+  }
+  return null
+}
+
 // Helper function to determine which model to start
 export const getModelToStart = (params: {
   selectedModel?: ModelInfo | null
@@ -29,18 +42,9 @@ export const getModelToStart = (params: {
     if (provider && provider.models.some((m) => m.id === lastUsedModel.model)) {
       return { model: lastUsedModel.model, provider }
     } else {
-      // Last used model not found under provider, fallback to first llamacpp model
-      const llamacppProvider = getProviderByName('llamacpp')
-      if (
-        llamacppProvider &&
-        llamacppProvider.models &&
-        llamacppProvider.models.length > 0
-      ) {
-        return {
-          model: llamacppProvider.models[0].id,
-          provider: llamacppProvider,
-        }
-      }
+      // Last used model not found: fall back to the first local model.
+      const fallback = firstLocalModel(getProviderByName)
+      if (fallback) return fallback
     }
   }
 
@@ -52,18 +56,6 @@ export const getModelToStart = (params: {
     }
   }
 
-  // Use first model from llamacpp provider
-  const llamacppProvider = getProviderByName('llamacpp')
-  if (
-    llamacppProvider &&
-    llamacppProvider.models &&
-    llamacppProvider.models.length > 0
-  ) {
-    return {
-      model: llamacppProvider.models[0].id,
-      provider: llamacppProvider,
-    }
-  }
-
-  return null
+  // First local model (llama.cpp, then MLX, then Splash).
+  return firstLocalModel(getProviderByName)
 }

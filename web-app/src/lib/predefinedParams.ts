@@ -423,7 +423,9 @@ export const MLX_SAMPLER_KEYS = [
 export function samplerKeysForProvider(
   providerId: string
 ): readonly string[] {
-  return providerId === 'mlx' ? MLX_SAMPLER_KEYS : SAMPLER_DEFAULT_KEYS
+  return providerId === 'mlx' || providerId === 'splash'
+    ? MLX_SAMPLER_KEYS
+    : SAMPLER_DEFAULT_KEYS
 }
 
 /**

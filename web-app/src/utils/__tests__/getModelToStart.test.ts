@@ -111,6 +111,16 @@ describe('getModelToStart', () => {
     ).toEqual({ model: 'local-a', provider: llama })
   })
 
+  it('falls back to a Splash model when it is the only local engine', () => {
+    const splash = mkProvider('splash', ['qwen-splash'])
+    const getProviderByName = vi.fn((name: string) =>
+      name === 'splash' ? splash : undefined
+    )
+    expect(
+      getModelToStart({ getProviderByName, selectedModel: null, selectedProvider: null })
+    ).toEqual({ model: 'qwen-splash', provider: splash })
+  })
+
   it('returns null when no fallbacks resolve', () => {
     const getProviderByName = vi.fn(() => undefined)
     expect(

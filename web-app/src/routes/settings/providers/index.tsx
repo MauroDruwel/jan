@@ -140,7 +140,7 @@ function ModelProviders() {
                 </div>
               }
             >
-              {providers.filter((provider) => IS_MACOS || provider.provider !== 'mlx').map((provider, index) => (
+              {providers.filter((provider) => IS_MACOS || (provider.provider !== 'mlx' && provider.provider !== 'splash')).map((provider, index) => (
                 <CardItem
                   key={index}
                   title={

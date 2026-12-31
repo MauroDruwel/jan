@@ -183,8 +183,9 @@ export default function ComposerModelPicker({
         initialized.current = key
       }
       else {
-        const first = providers.find((p) => p.active && p.provider === 'llamacpp')?.models.find((m) => !m.embedding)
-        selectModelProvider(first ? 'llamacpp' : '', first?.id ?? '')
+        const localProvider = ['llamacpp', 'mlx', 'splash'].map((id) => providers.find((p) => p.active && p.provider === id)).find((p) => p?.models.some((m) => !m.embedding))
+        const first = localProvider?.models.find((m) => !m.embedding)
+        selectModelProvider(first && localProvider ? localProvider.provider : '', first?.id ?? '')
         if (!last && first) initialized.current = key
       }
     }
@@ -210,11 +211,11 @@ export default function ComposerModelPicker({
   const available = providers.filter((p) => p.active).map((p) => ({
     ...p,
     models: p.models.filter((m) => !m.embedding && (
-      p.provider === 'llamacpp' || p.provider === 'mlx' || providerHasRemoteApiKeys(p) ||
+      p.provider === 'llamacpp' || p.provider === 'mlx' || p.provider === 'splash' || providerHasRemoteApiKeys(p) ||
       !predefinedProviders.some((known) => known.provider.includes(p.provider))
     )),
   })).sort((a, b) => {
-    const local = (p: string) => p === 'llamacpp' || p === 'mlx'
+    const local = (p: string) => p === 'llamacpp' || p === 'mlx' || p === 'splash'
     return Number(local(b.provider)) - Number(local(a.provider)) || getProviderTitle(a.provider).localeCompare(getProviderTitle(b.provider))
   })
   const provider = getProviderByName(selectedProvider)

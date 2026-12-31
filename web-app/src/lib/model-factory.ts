@@ -8,6 +8,7 @@
  * Supported Providers:
  * - llamacpp: Local models via llama.cpp (requires running session)
  * - mlx: Local models via MLX-Swift on Apple Silicon (requires running session)
+ * - splash: Local models via Splash on Apple Silicon (user-run server, OpenAI-compatible)
  * - anthropic: Claude models via Anthropic API (@ai-sdk/anthropic v2.0)
  * - google/gemini: Gemini models via Google Generative AI API (@ai-sdk/google v2.0)
  * - openai: OpenAI models via OpenAI API (@ai-sdk/openai)
@@ -971,6 +972,9 @@ export class ModelFactory {
       case 'mlx':
         return this.createMlxModel(modelId, provider, parameters)
 
+      case 'splash':
+        return this.createSplashModel(modelId, provider, parameters)
+
       case 'anthropic':
         return this.createAnthropicModel(modelId, provider, parameters)
 
@@ -1171,6 +1175,94 @@ export class ModelFactory {
 
     return wrapLanguageModel({
       model: model,
+      middleware: extractReasoningMiddleware({
+        tagName: getReasoningTagName(modelId),
+        separator: '\n',
+      }),
+    })
+  }
+
+  /**
+   * Create a Splash model. Splash is a user-run local server (Apple Silicon
+   * M3+, macOS 26.4+) serving an OpenAI-compatible API, by default at
+   * http://127.0.0.1:8000/v1. On Apple Silicon Splash decodes the same
+   * GGUF 2.5-5.4x faster than llama.cpp Metal (see splash-extension
+   * BENCHMARKS.md). Jan does not spawn it yet; startModel health
+   * checks it through the splash extension and surfaces a clear error
+   * when it is not running.
+   */
+  private static async createSplashModel(
+    modelId: string,
+    provider: ProviderObject,
+    parameters: Record<string, unknown> = {}
+  ): Promise<LanguageModel> {
+    parameters = filterParameters(parameters, false)
+    try {
+      const { useServiceStore } = await import('@/hooks/useServiceHub')
+      const serviceHub = useServiceStore.getState().serviceHub
+      if (serviceHub) {
+        await serviceHub.models().startModel(provider, modelId)
+      }
+    } catch (error) {
+      console.error('Failed to start Splash model:', error)
+      throw new Error(
+        `Failed to start model: ${error instanceof Error ? error.message : JSON.stringify(error)}`
+      )
+    }
+
+    const settingValue = (key: string) =>
+      provider.settings?.find((setting) => setting.key === key)
+        ?.controller_props?.value
+    const configuredBaseUrl =
+      (settingValue('base_url') as string) || provider.base_url || ''
+    const trimmedBaseUrl = (
+      configuredBaseUrl.trim() || 'http://127.0.0.1:8000/v1'
+    ).replace(/\/+$/, '')
+    const baseUrl = trimmedBaseUrl.endsWith('/v1')
+      ? trimmedBaseUrl
+      : `${trimmedBaseUrl}/v1`
+    const apiKey =
+      (settingValue('api_key') as string) || provider.api_key || ''
+
+    const headers: Record<string, string> = {
+      Origin: 'tauri://localhost',
+    }
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`
+    }
+
+    // Loopback Splash gets the proxy-bypassing fetch like llama.cpp/MLX;
+    // a user-configured remote base URL keeps the runtime fetch.
+    const host = (() => {
+      try {
+        return new URL(baseUrl).hostname
+      } catch {
+        return ''
+      }
+    })()
+    const isLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(host)
+    let customFetch = createCustomFetch(
+      isLoopback ? loopbackFetch : httpFetch,
+      parameters,
+      false,
+      undefined,
+      true
+    )
+    if (shouldStripReasoningFromContext()) {
+      customFetch = withAssistantReasoningStripped(customFetch)
+    }
+
+    const model = new OpenAICompatibleChatLanguageModel(modelId, {
+      provider: 'splash',
+      headers: () => headers,
+      url: ({ path }) => new URL(`${baseUrl}${path}`).toString(),
+      includeUsage: true,
+      fetch: customFetch,
+      metadataExtractor: providerMetadataExtractor,
+    })
+
+    return wrapLanguageModel({
+      model,
       middleware: extractReasoningMiddleware({
         tagName: getReasoningTagName(modelId),
         separator: '\n',

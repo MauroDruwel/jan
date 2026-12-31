@@ -67,9 +67,9 @@ export const useModelProvider = create<ModelProviderState>()(
           // can't be reactivated, queried, or shown anywhere in the UI.
           providers = IS_MACOS
             ? providers
-            : providers.filter((e) => e.provider !== 'mlx')
+            : providers.filter((e) => e.provider !== 'mlx' && e.provider !== 'splash')
           const existingProviders = state.providers
-            .filter((e) => IS_MACOS || e.provider !== 'mlx')
+            .filter((e) => IS_MACOS || (e.provider !== 'mlx' && e.provider !== 'splash'))
             // Filter out legacy llama.cpp provider for migration
             // Can remove after a couple of releases
             .filter((e) => e.provider !== 'llama.cpp')

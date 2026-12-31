@@ -36,7 +36,8 @@ export const ImportMlxModelDialog = ({
   const handleFileSelect = async () => {
     const result = await serviceHub.dialog().open({
       multiple: false,
-      directory: true,
+      // MLX models are folders; Splash models are GGUF files (or folders).
+      directory: provider.provider === 'mlx',
     })
 
     if (result && typeof result === 'string') {
@@ -44,7 +45,8 @@ export const ImportMlxModelDialog = ({
 
       // Extract model name from path
       const pathParts = result.split(/[\\/]/)
-      const nameFromPath = pathParts[pathParts.length - 1] || 'mlx-model'
+      const nameFromPath =
+        (pathParts[pathParts.length - 1] || 'local-model').replace(/\.gguf$/i, '')
       const sanitizedName = nameFromPath
         .replace(/\s/g, '-')
         //eslint-disable-next-line
@@ -89,9 +91,9 @@ export const ImportMlxModelDialog = ({
       console.log('[MLX Import] Starting import:', { modelName, selectedPath })
 
       // Get the MLX engine and call its import method
-      const engine = EngineManager.instance().get('mlx')
+      const engine = EngineManager.instance().get(provider.provider)
       if (!engine) {
-        throw new Error('MLX engine not found')
+        throw new Error(`${provider.provider} engine not found`)
       }
 
       console.log('[MLX Import] Calling engine.import()...')
@@ -227,7 +229,7 @@ export const ImportMlxModelDialog = ({
                 </span>
               </div>
               <p className="text-sm font-mono mt-1">
-                mlx/models/{modelName}/
+                {provider.provider}/models/{modelName}/
               </p>
             </div>
           )}

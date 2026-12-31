@@ -245,7 +245,16 @@ function HubContent() {
                   m.id === `${model.developer}/${sanitizeModelId(variant.model_id)}`
               )
 
-            return isLlamaCppDownloaded || isMlxDownloaded
+            const isSplashServed = useModelProvider
+              .getState()
+              .getProviderByName('splash')
+              ?.models.some(
+                (m: { id: string }) =>
+                  m.id === variant.model_id ||
+                  m.id === `${model.developer}/${sanitizeModelId(variant.model_id)}`
+              )
+
+            return isLlamaCppDownloaded || isMlxDownloaded || isSplashServed
           }),
         }))
         .filter((model) => (model.quants?.length ?? 0) > 0)

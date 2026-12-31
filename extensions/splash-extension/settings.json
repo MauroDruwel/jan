@@ -1,0 +1,37 @@
+[
+    {
+        "controllerProps": {
+            "placeholder": "http://127.0.0.1:8000/v1",
+            "value": "http://127.0.0.1:8000/v1"
+        },
+        "controllerType": "input",
+        "description": "OpenAI-compatible endpoint of your local Splash server. Start Splash first, for example: splash serve --model unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M (Apple Silicon M3 or newer, macOS 26.4 or later).",
+        "key": "base_url",
+        "title": "Splash Base URL"
+    },
+    {
+        "controllerProps": {
+            "input_actions": [
+                "unobscure",
+                "copy"
+            ],
+            "placeholder": "Leave empty for a default local Splash server",
+            "type": "password",
+            "value": ""
+        },
+        "controllerType": "input",
+        "description": "Splash listens on localhost without authentication by default. Only set this if you started Splash with an API key.",
+        "key": "api_key",
+        "title": "API Key (optional)"
+    },
+    {
+        "controllerProps": {
+            "placeholder": "600",
+            "value": 600
+        },
+        "controllerType": "input",
+        "description": "Seconds before a streaming Splash request is considered timed out.",
+        "key": "timeout",
+        "title": "Request Timeout (seconds)"
+    }
+]
