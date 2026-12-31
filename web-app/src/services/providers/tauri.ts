@@ -316,7 +316,9 @@ export class TauriProvidersService extends DefaultProvidersService {
       // register_provider_config), never to the extension's settings.json.
       // Blank the key entries at this single chokepoint regardless of caller.
       const isSecretKey = (key: string) =>
-        key === 'api-key' || key === API_KEY_FALLBACKS_SETTING_KEY
+        key === 'api-key' ||
+        key === 'api_key' ||
+        key === API_KEY_FALLBACKS_SETTING_KEY
       return EngineManager.instance()
         .get(providerName)
         ?.updateSettings(

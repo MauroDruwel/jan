@@ -10,18 +10,6 @@
     }
   },
   {
-    "key": "api_key",
-    "title": "API Key (optional)",
-    "description": "Splash listens on localhost without authentication by default. Set this only if you launched Splash with --api-key or SPLASH_API_KEY.",
-    "controllerType": "input",
-    "controllerProps": {
-      "placeholder": "Leave empty for a default local server",
-      "type": "password",
-      "input_actions": ["unobscure", "copy"],
-      "value": ""
-    }
-  },
-  {
     "key": "ctx_len",
     "title": "Default Context Size",
     "description": "Fallback context window reported to Jan when the running Splash server does not expose one in /v1/models.",

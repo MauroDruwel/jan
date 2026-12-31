@@ -27,6 +27,10 @@ describe('stripProviderSecrets', () => {
           controller_props: { value: SECRET, type: 'password' },
         },
         {
+          key: 'api_key',
+          controller_props: { value: SECRET, type: 'password' },
+        },
+        {
           key: 'api-key-fallbacks',
           controller_props: { value: `${SECRET}\n${FALLBACK}` },
         },

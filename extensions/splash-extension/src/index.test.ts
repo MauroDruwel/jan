@@ -47,12 +47,21 @@ describe('SplashExtension', () => {
     vi.mocked(fs.fileStat).mockResolvedValue({ isDirectory: false, size: 1234 } as never)
   })
 
-  it('registers engine and provides ServiceKeys.Splash on activate', async () => {
+  it('registers engine, provides ServiceKeys.Splash, and syncs api_key changes', async () => {
     const register = vi.fn(() => ({ dispose: vi.fn() }))
-    const provide = vi.fn(() => ({ dispose: vi.fn() }))
+    let capturedService: { getEndpoint: () => { baseUrl: string; apiKey: string } } | undefined
+    const provide = vi.fn((_key: unknown, svc: typeof capturedService) => {
+      capturedService = svc
+      return { dispose: vi.fn() }
+    })
+    let onSettingChange: ((change: { key: string; value: unknown }) => void) | undefined
     const secretSettings = {
       get: vi.fn(async () => undefined),
       set: vi.fn(async () => undefined),
+      onDidChange: vi.fn((listener: typeof onSettingChange) => {
+        onSettingChange = listener
+        return { dispose: vi.fn() }
+      }),
     }
     const ctx = {
       settings: secretSettings,
@@ -65,9 +74,12 @@ describe('SplashExtension', () => {
 
     expect(register).toHaveBeenCalledTimes(1)
     expect(provide).toHaveBeenCalledWith(ServiceKeys.Splash, expect.any(Object))
+    expect(capturedService?.getEndpoint().apiKey).toBe('')
+    onSettingChange?.({ key: 'api_key', value: ' live-tok ' })
+    expect(capturedService?.getEndpoint().apiKey).toBe('live-tok')
   })
 
-  it('stores api_key in secret settings and never writes plaintext to localStorage', async () => {
+  it('stores api_key in secret settings, never exposes it in getSettings, and preserves legacy key if keyring fails', async () => {
     const secrets = new Map<string, string>()
     const secretSettings = {
       get: vi.fn(async <T extends string>(key: string) => secrets.get(key) as T | undefined),
@@ -105,9 +117,27 @@ describe('SplashExtension', () => {
       apiKey: 'secret-key',
     })
     const loadedSettings = await engine.getSettings()
-    expect(loadedSettings.find((s) => s.key === 'api_key')?.controllerProps.value).toBe(
-      'secret-key'
+    expect(loadedSettings.find((s) => s.key === 'api_key')).toBeUndefined()
+
+    // If keyring write throws during migration, localStorage keeps the legacy key.
+    localStorage.setItem(
+      '@janhq/splash-extension',
+      JSON.stringify([
+        { key: 'base_url', controllerProps: { value: 'http://127.0.0.1:8000/v1' } },
+        { key: 'api_key', controllerProps: { value: 'unsaved-legacy' } },
+      ])
     )
+    const failingSecrets = {
+      get: vi.fn(async () => undefined),
+      set: vi.fn(async () => {
+        throw new Error('keyring locked')
+      }),
+    }
+    const retryEngine = new SplashExtension(services, loopbackFetch, failingSecrets)
+    await retryEngine.start()
+    expect(retryEngine.getEndpoint().apiKey).toBe('unsaved-legacy')
+    expect(localStorage.getItem('@janhq/splash-extension')).toContain('unsaved-legacy')
+    expect((await retryEngine.getSettings()).find((s) => s.key === 'api_key')).toBeUndefined()
   })
 
   it('lists and merges managed models with live /v1/models', async () => {

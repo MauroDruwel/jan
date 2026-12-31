@@ -9,13 +9,6 @@ import { vi } from 'vitest'
     controllerProps: { value: 'http://127.0.0.1:8000/v1' },
   },
   {
-    key: 'api_key',
-    title: 'API Key (optional)',
-    description: 'Optional API key.',
-    controllerType: 'input',
-    controllerProps: { value: '' },
-  },
-  {
     key: 'ctx_len',
     title: 'Default Context Size',
     description: 'Fallback context size.',

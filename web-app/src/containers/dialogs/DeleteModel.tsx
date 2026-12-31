@@ -40,37 +40,44 @@ export const DialogDeleteModel = ({
   const serviceHub = useServiceHub()
 
   const removeModel = async () => {
-    // Remove model from favorites if it exists
-    removeFavorite(selectedModelId)
-
-    deleteModelCache(selectedModelId)
-    serviceHub
-      .models()
-      .deleteModel(selectedModelId, provider.provider)
-      .then(() => {
-        serviceHub
-          .providers()
-          .getProviders()
-          .then((providers) => {
-            // Filter out the deleted model from all providers
-            const filteredProviders = providers.map((provider) => ({
-              ...provider,
-              models: provider.models.filter(
-                (model) => model.id !== selectedModelId
-              ),
-            }))
-            setProviders(filteredProviders)
-          })
-        toast.success(
-          t('providers:deleteModel.title', { modelId: selectedModel?.id }),
-          {
-            id: `delete-model-${selectedModel?.id}`,
-            description: t('providers:deleteModel.success', {
-              modelId: selectedModel?.id,
-            }),
-          }
-        )
-      })
+    const modelToDelete = selectedModelId
+    if (!modelToDelete) return
+    try {
+      await serviceHub.models().deleteModel(modelToDelete, provider.provider)
+      // Only mutate favorites/store cache after the backend confirms removal;
+      // live-only Splash models reject delete and must remain visible.
+      removeFavorite(modelToDelete)
+      deleteModelCache(modelToDelete)
+      try {
+        const providers = await serviceHub.providers().getProviders()
+        const filteredProviders = providers.map((p) => ({
+          ...p,
+          models: p.models.filter((model) => model.id !== modelToDelete),
+        }))
+        setProviders(filteredProviders)
+      } catch (err) {
+        console.error('Failed to refresh providers after delete:', err)
+      }
+      toast.success(
+        t('providers:deleteModel.title', { modelId: modelToDelete }),
+        {
+          id: `delete-model-${modelToDelete}`,
+          description: t('providers:deleteModel.success', {
+            modelId: modelToDelete,
+          }),
+        }
+      )
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      console.error(`Failed to delete model ${modelToDelete}:`, err)
+      toast.error(
+        t('providers:deleteModel.title', { modelId: modelToDelete }),
+        {
+          id: `delete-model-error-${modelToDelete}`,
+          description: message,
+        }
+      )
+    }
   }
 
   // Initialize with the provided model ID or the first model if available

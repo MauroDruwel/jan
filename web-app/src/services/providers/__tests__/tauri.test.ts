@@ -651,12 +651,14 @@ describe('TauriProvidersService', () => {
 
       await svc.updateSettings('openai', [
         { key: 'api-key', controller_type: 'input', controller_props: { value: 'sk-secret' } } as any,
+        { key: 'api_key', controller_type: 'input', controller_props: { value: 'sk-legacy' } } as any,
         { key: 'api-key-fallbacks', controller_type: 'input', controller_props: { value: 'sk-a\nsk-b' } } as any,
         { key: 'base-url', controller_type: 'input', controller_props: { value: 'https://x' } } as any,
       ])
 
       const persisted = mockUpdate.mock.calls[0][0]
       expect(persisted.find((s: any) => s.key === 'api-key').controllerProps.value).toBe('')
+      expect(persisted.find((s: any) => s.key === 'api_key').controllerProps.value).toBe('')
       expect(persisted.find((s: any) => s.key === 'api-key-fallbacks').controllerProps.value).toBe('')
       expect(persisted.find((s: any) => s.key === 'base-url').controllerProps.value).toBe('https://x')
     })

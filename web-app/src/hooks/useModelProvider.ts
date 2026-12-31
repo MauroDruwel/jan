@@ -9,6 +9,7 @@ import { isLocalProvider } from '@/lib/utils'
 import { API_KEY_FALLBACKS_SETTING_KEY } from '@/lib/provider-api-keys'
 
 const API_KEY_SETTING_KEY = 'api-key'
+const LEGACY_API_KEY_SETTING_KEY = 'api_key'
 
 // Secrets live only in the OS keyring (see register_provider_config), never in
 // persisted settings storage. Strip the key chain from every provider before it
@@ -16,7 +17,9 @@ const API_KEY_SETTING_KEY = 'api-key'
 // keyring at boot in DataProvider) so synchronous consumers still work.
 export function stripProviderSecrets(provider: ModelProvider): ModelProvider {
   const settings = provider.settings?.map((s) =>
-    s.key === API_KEY_SETTING_KEY || s.key === API_KEY_FALLBACKS_SETTING_KEY
+    s.key === API_KEY_SETTING_KEY ||
+    s.key === LEGACY_API_KEY_SETTING_KEY ||
+    s.key === API_KEY_FALLBACKS_SETTING_KEY
       ? { ...s, controller_props: { ...s.controller_props, value: '' } }
       : s
   )

@@ -93,6 +93,9 @@ interface ActiveSession {
 interface SecretSettingsStore {
   get<T extends string>(key: string): Promise<T | undefined>
   set(key: string, value: string): Promise<void>
+  onDidChange?: (
+    listener: (change: { key: string; value: unknown }) => void
+  ) => { dispose: () => void }
 }
 
 function dirOf(filePath: string): string {
@@ -100,17 +103,10 @@ function dirOf(filePath: string): string {
   return idx > 0 ? filePath.slice(0, idx) : filePath
 }
 
-function stripApiKeyFromSettings(
+function omitApiKeySetting(
   settings: SettingComponentProps[]
 ): SettingComponentProps[] {
-  return settings.map((setting) =>
-    setting.key === 'api_key'
-      ? {
-          ...setting,
-          controllerProps: { ...setting.controllerProps, value: '' },
-        }
-      : setting
-  )
+  return settings.filter((setting) => setting.key !== 'api_key')
 }
 
 export async function activate(ctx: InternalExtensionContext): Promise<void> {
@@ -130,6 +126,15 @@ export async function activate(ctx: InternalExtensionContext): Promise<void> {
   ctx.subscriptions.add(
     ctx.internal.services.provide(ServiceKeys.Splash, service)
   )
+  if (ctx.settings.onDidChange) {
+    ctx.subscriptions.add(
+      ctx.settings.onDidChange((change) => {
+        if (change.key === 'api_key') {
+          engine.setApiKey(typeof change.value === 'string' ? change.value : '')
+        }
+      })
+    )
+  }
   await engine
     .start()
     .catch((error: unknown) => ctx.log.error('Splash startup failed:', error))
@@ -157,27 +162,21 @@ export default class SplashExtension extends AIEngine {
 
   async start(): Promise<void> {
     const legacyApiKey = this.readLegacyApiKeyFromLocalStorage()
-    const defaults = structuredClone(SETTINGS)
-    this.registerSettings(defaults)
 
-    const loaded: Record<string, unknown> = {}
-    for (const item of defaults) {
-      if (item.key === 'api_key') continue
-      loaded[item.key] = await this.getSetting(
-        item.key,
-        item.controllerProps.value
-      )
-    }
-
+    // Migrate any legacy plaintext api_key to the OS keyring BEFORE scrubbing
+    // localStorage, so a keyring failure never drops the user's key.
     let apiKey = ''
+    let canScrubLegacy = !legacyApiKey
     if (this.secretSettings) {
       try {
         const storedSecret = await this.secretSettings.get<string>('api_key')
         if (storedSecret) {
           apiKey = storedSecret
+          canScrubLegacy = true
         } else if (legacyApiKey) {
           await this.secretSettings.set('api_key', legacyApiKey)
           apiKey = legacyApiKey
+          canScrubLegacy = true
         }
       } catch (err) {
         logger.warn('Failed to access Splash API key in keyring:', err)
@@ -186,12 +185,27 @@ export default class SplashExtension extends AIEngine {
     } else {
       apiKey = legacyApiKey
     }
+
+    const defaults = omitApiKeySetting(structuredClone(SETTINGS))
+    this.registerSettings(defaults, canScrubLegacy)
+
+    const loaded: Record<string, unknown> = {}
+    for (const item of defaults) {
+      loaded[item.key] = await this.getSetting(
+        item.key,
+        item.controllerProps.value
+      )
+    }
     loaded.api_key = apiKey
 
     this.config = loaded
     this.applyDerivedConfig()
     await this.getProviderPath()
     logger.info('Splash provider registered at', this.baseUrl())
+  }
+
+  setApiKey(apiKey: string): void {
+    this.config.api_key = apiKey.trim()
   }
 
   private readLegacyApiKeyFromLocalStorage(): string {
@@ -249,26 +263,27 @@ export default class SplashExtension extends AIEngine {
       : joinPath([await getJanDataFolderPath(), modelPath])
   }
 
-  private registerSettings(settings: SettingComponentProps[]): void {
+  private registerSettings(
+    settings: SettingComponentProps[],
+    scrubLegacyApiKey: boolean
+  ): void {
     for (const s of settings) {
       s.extensionName = SETTINGS_KEY
     }
     try {
       const saved = this.readSettings()
       for (const s of settings) {
-        if (s.key === 'api_key') {
-          s.controllerProps.value = ''
-          continue
-        }
         const prev = saved.find((item) => item.key === s.key)
         if (prev?.controllerProps?.value !== undefined) {
           s.controllerProps.value = prev.controllerProps.value
         }
       }
-      localStorage.setItem(
-        SETTINGS_KEY,
-        JSON.stringify(stripApiKeyFromSettings(settings))
-      )
+      const next = omitApiKeySetting(settings)
+      if (!scrubLegacyApiKey) {
+        const legacy = saved.find((item) => item.key === 'api_key')
+        if (legacy) next.push(legacy)
+      }
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(next))
     } catch (err) {
       logger.error('Failed to register Splash settings:', err)
     }
@@ -289,45 +304,26 @@ export default class SplashExtension extends AIEngine {
   override async getSettings(): Promise<SettingComponentProps[]> {
     const stored = this.readSettings()
     const base = stored.length > 0 ? stored : structuredClone(SETTINGS)
-    return base.map((setting) =>
-      setting.key === 'api_key'
-        ? {
-            ...setting,
-            controllerProps: {
-              ...setting.controllerProps,
-              value: this.apiKey(),
-            },
-          }
-        : setting
-    )
+    return omitApiKeySetting(base)
   }
 
   override async updateSettings(
     componentProps: Partial<SettingComponentProps>[]
   ): Promise<void> {
     const apiKeyPatch = componentProps.find((p) => p.key === 'api_key')
-    let nextApiKey = this.apiKey()
     if (apiKeyPatch?.controllerProps) {
-      nextApiKey =
+      const nextApiKey =
         typeof apiKeyPatch.controllerProps.value === 'string'
           ? apiKeyPatch.controllerProps.value.trim()
           : ''
       if (this.secretSettings) {
         await this.secretSettings.set('api_key', nextApiKey)
       }
+      this.config.api_key = nextApiKey
     }
 
     const current = await this.getSettings()
     const updated = current.map((setting) => {
-      if (setting.key === 'api_key') {
-        return {
-          ...setting,
-          controllerProps: {
-            ...setting.controllerProps,
-            value: nextApiKey,
-          },
-        }
-      }
       const patch = componentProps.find((p) => p.key === setting.key)
       if (patch?.controllerProps) {
         return {
@@ -336,15 +332,19 @@ export default class SplashExtension extends AIEngine {
             ...setting.controllerProps,
             value: patch.controllerProps.value,
           },
-        }
+        } as SettingComponentProps
       }
       return setting
     })
-    localStorage.setItem(
-      SETTINGS_KEY,
-      JSON.stringify(stripApiKeyFromSettings(updated))
-    )
-    for (const s of updated) {
+    const persisted = omitApiKeySetting(updated)
+    if (!apiKeyPatch?.controllerProps) {
+      const pendingLegacy = this.readSettings().find(
+        (item) => item.key === 'api_key'
+      )
+      if (pendingLegacy) persisted.push(pendingLegacy)
+    }
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(persisted))
+    for (const s of persisted) {
       this.config[s.key] = s.controllerProps.value
     }
     this.applyDerivedConfig()

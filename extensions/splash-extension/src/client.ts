@@ -326,9 +326,15 @@ export function mergeCatalogModels<
   T extends { id: string; capabilities?: string[] },
 >(managed: T[], remote: T[]): T[] {
   const remoteById = new Map(remote.map((m) => [m.id, m]))
+  const matchedRemoteIds = new Set<string>()
   const merged = managed.map((local) => {
-    const live = remoteById.get(local.id)
+    const live =
+      remoteById.get(local.id) ??
+      (!local.id.startsWith('local/')
+        ? remoteById.get(`local/${local.id}`)
+        : undefined)
     if (!live) return local
+    matchedRemoteIds.add(live.id)
     const caps = new Set([...(local.capabilities ?? []), ...(live.capabilities ?? [])])
     return caps.size > 0
       ? { ...local, capabilities: Array.from(caps) }
@@ -336,7 +342,7 @@ export function mergeCatalogModels<
   })
   const localIds = new Set(managed.map((m) => m.id))
   for (const r of remote) {
-    if (!localIds.has(r.id)) merged.push(r)
+    if (!localIds.has(r.id) && !matchedRemoteIds.has(r.id)) merged.push(r)
   }
   return merged
 }

@@ -149,14 +149,19 @@ describe('splash client helpers', () => {
 
   it('merges managed and remote models while preserving local metadata', () => {
     const merged = mergeCatalogModels(
-      [{ id: 'm1', capabilities: ['tools'], sizeBytes: 100 }],
+      [
+        { id: 'm1', capabilities: ['tools'], sizeBytes: 100 },
+        { id: 'qwen-35b', capabilities: ['tools'], sizeBytes: 200 },
+      ],
       [
         { id: 'm1', capabilities: ['tools', 'vision'], sizeBytes: 0 },
+        { id: 'local/qwen-35b', capabilities: ['tools', 'vision'], sizeBytes: 0 },
         { id: 'm2', capabilities: ['tools'], sizeBytes: 0 },
       ]
     )
     expect(merged).toEqual([
       { id: 'm1', capabilities: ['tools', 'vision'], sizeBytes: 100 },
+      { id: 'qwen-35b', capabilities: ['tools', 'vision'], sizeBytes: 200 },
       { id: 'm2', capabilities: ['tools'], sizeBytes: 0 },
     ])
   })
