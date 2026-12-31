@@ -59,6 +59,7 @@ import { DownloadButtonPlaceholder } from '@/containers/DownloadButton'
 import { useShallow } from 'zustand/shallow'
 import { ModelDownloadAction } from '@/containers/ModelDownloadAction'
 import { MlxModelDownloadAction } from '@/containers/MlxModelDownloadAction'
+import { SplashModelDownloadAction } from '@/containers/SplashModelDownloadAction'
 import { DEFAULT_MODEL_QUANTIZATIONS } from '@/constants/models'
 import { Button } from '@/components/ui/button'
 import { RenderMarkdown } from '@/containers/RenderMarkdown'
@@ -603,16 +604,27 @@ function HubContent() {
                                   isDefaultVariant={true}
                                 />
                               </div>
-                              {filteredModels[virtualItem.index].is_mlx ? (
-                                <MlxModelDownloadAction
-                                  model={filteredModels[virtualItem.index]}
-                                />
-                              ) : (
-                                <DownloadButtonPlaceholder
-                                  model={filteredModels[virtualItem.index]}
-                                  handleUseModel={handleUseModel}
-                                />
-                              )}
+                              <div className="flex items-center gap-2">
+                                {filteredModels[virtualItem.index].is_mlx ? (
+                                  <MlxModelDownloadAction
+                                    model={filteredModels[virtualItem.index]}
+                                  />
+                                ) : (
+                                  <DownloadButtonPlaceholder
+                                    model={filteredModels[virtualItem.index]}
+                                    handleUseModel={handleUseModel}
+                                  />
+                                )}
+                                {IS_MACOS && (
+                                  <SplashModelDownloadAction
+                                    model={filteredModels[virtualItem.index]}
+                                    variant={selectDefaultQuant(
+                                      filteredModels[virtualItem.index].quants,
+                                      DEFAULT_MODEL_QUANTIZATIONS
+                                    )}
+                                  />
+                                )}
+                              </div>
                             </div>
                           </div>
                         }
@@ -785,6 +797,12 @@ function HubContent() {
                                             model={
                                               filteredModels[virtualItem.index]
                                             }
+                                          />
+                                        )}
+                                        {IS_MACOS && (
+                                          <SplashModelDownloadAction
+                                            model={filteredModels[virtualItem.index]}
+                                            variant={variant}
                                           />
                                         )}
                                       </div>
